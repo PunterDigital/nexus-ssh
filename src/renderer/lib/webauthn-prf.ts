@@ -18,9 +18,26 @@
 //                → returns { prfOutput }
 //
 // All binary values cross the IPC boundary as base64 strings.
+//
+// User verification (#6042): each credential records the mode it was
+// enrolled with (`userVerification`) and every assertion repeats it, since
+// hmac-secret gives a different secret with and without the key's PIN.
+// macOS enrols touch-only (see enrollmentUserVerification).
 // ============================================================
 
+import {
+  describeWebAuthnError,
+  enrollmentUserVerification,
+  normalizeUserVerification,
+  residentKeyFor,
+  type HardwareKeyUserVerification,
+} from '../../shared/hardware-key';
+
 const RP_NAME = 'Nexus SSH';
+
+function currentPlatform(): string {
+  return typeof navigator === 'undefined' ? '' : (navigator.platform ?? '');
+}
 
 /**
  * The relying-party ID is the registrable domain of the page origin.
@@ -83,12 +100,15 @@ export interface EnrollResult {
   prfOutput: string;
   rpId: string;
   userHandle: string;
+  userVerification: HardwareKeyUserVerification;
 }
 
 export interface CredentialInfo {
   credentialId: string;
   prfSalt: string;
   rpId: string;
+  /** Missing on credentials enrolled before #6042, which all used `preferred`. */
+  userVerification?: HardwareKeyUserVerification;
 }
 
 export interface AssertResult {
@@ -107,6 +127,8 @@ export async function enroll(displayName: string): Promise<EnrollResult> {
   }
 
   const rpId = getRpId();
+  const platform = currentPlatform();
+  const userVerification = enrollmentUserVerification(platform);
   const userHandle = randomBytes(16);
   const prfSalt = randomBytes(32);
   const createChallenge = randomBytes(32);
@@ -125,8 +147,8 @@ export async function enroll(displayName: string): Promise<EnrollResult> {
     challenge: createChallenge,
     timeout: 60_000,
     authenticatorSelection: {
-      userVerification: 'preferred',
-      residentKey: 'preferred',
+      userVerification,
+      residentKey: residentKeyFor(userVerification),
     },
     attestation: 'none',
     extensions: {
@@ -136,9 +158,14 @@ export async function enroll(displayName: string): Promise<EnrollResult> {
     } as PrfExtensionInputs,
   } as unknown as PublicKeyCredentialCreationOptions;
 
-  const cred = (await navigator.credentials.create({
-    publicKey: createOptions,
-  })) as PublicKeyCredential | null;
+  let cred: PublicKeyCredential | null;
+  try {
+    cred = (await navigator.credentials.create({
+      publicKey: createOptions,
+    })) as PublicKeyCredential | null;
+  } catch (err) {
+    throw describeWebAuthnError(err, platform);
+  }
 
   if (!cred) {
     throw new Error('Hardware-key registration was cancelled.');
@@ -165,6 +192,7 @@ export async function enroll(displayName: string): Promise<EnrollResult> {
       credentialId: bufToBase64(credentialIdBuf),
       prfSalt: bufToBase64(prfSalt),
       rpId,
+      userVerification,
     });
     prfOutput = base64ToBuf(assertion.prfOutput).buffer as ArrayBuffer;
   }
@@ -182,6 +210,7 @@ export async function enroll(displayName: string): Promise<EnrollResult> {
     prfOutput: bufToBase64(prfBytes),
     rpId,
     userHandle: bufToBase64Url(userHandle),
+    userVerification,
   };
 }
 
@@ -210,15 +239,20 @@ export async function assertWithCredential(info: CredentialInfo): Promise<Assert
     challenge,
     allowCredentials,
     timeout: 60_000,
-    userVerification: 'preferred',
+    userVerification: normalizeUserVerification(info.userVerification),
     extensions: {
       prf: { eval: { first: prfSalt } },
     } as PrfExtensionInputs,
   } as unknown as PublicKeyCredentialRequestOptions;
 
-  const assertion = (await navigator.credentials.get({
-    publicKey: getOptions,
-  })) as PublicKeyCredential | null;
+  let assertion: PublicKeyCredential | null;
+  try {
+    assertion = (await navigator.credentials.get({
+      publicKey: getOptions,
+    })) as PublicKeyCredential | null;
+  } catch (err) {
+    throw describeWebAuthnError(err, currentPlatform());
+  }
 
   if (!assertion) {
     throw new Error('Hardware-key authentication was cancelled.');

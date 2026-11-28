@@ -15,6 +15,16 @@ Design doc: `ssh-client-spec.md` (read the relevant section before changing a fe
   `(electron) '…' is deprecated` on the main process stderr: `hardware-key.spec.ts` fails on it.
   The WebAuthn ceremony needs a real key, so that spec hands main a fixed PRF output through
   `window.nexus.hardwareKey.*`. `window.nexus.vault.isUnlocked` has no handler: use `vault.current()`.
+  `hardware-key-webauthn.spec.ts` runs the real ceremony against a CDP virtual key
+  (`WebAuthn.addVirtualAuthenticator`, `hasPrf`); a virtual key can't have a PIN.
+- Hardware keys on macOS (#6042): Electron runs WebAuthn itself there (Windows hands it to
+  Windows Hello) and has **no PIN entry**: a key that needs its PIN gets the request cancelled
+  (NotAllowedError, electron/electron#54355; the PIN-event PR #53351 was closed unmerged).
+  Touch ID (`app.configureWebAuthn`) needs a team-ID-signed app, and platform passkeys don't do
+  PRF. So macOS enrols touch-only (`userVerification: 'discouraged'`, non-resident;
+  `src/shared/hardware-key.ts`), Shay's call. The mode is stored in the `.hwkey` record and
+  every assertion repeats it: hmac-secret returns a different secret with and without UV.
+  Records from before #6042 have no mode and mean `preferred`.
 - Renderer: React 19 + Zustand + Tailwind 4, built by Vite (`src/renderer` → `dist/renderer`)
 - `src/shared`: types and constants (incl. every IPC channel name in `IPC`)
 - Renderer chunks (#2357): `App.tsx` lazy-loads the terminal (xterm + addons), SFTP browser,

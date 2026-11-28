@@ -4,10 +4,14 @@ import { Check, LockKeyhole, Usb } from 'lucide-react';
 import { Icon } from '../common/Icon';
 import { Button, Field, Input, PasswordInput, Textarea, cx } from '../ui';
 import { LockCard, LockLayout, UnlockError } from './LockLayout';
+import { isMacPlatform } from '../../../shared/hardware-key';
 
 // ============================================================
 // CreateVaultDialog — full-screen vault creation flow (design system: #2366)
 // ============================================================
+
+/** macOS enrols hardware keys touch-only (#6042): Electron there can't ask for a PIN. */
+const IS_MAC = isMacPlatform(typeof navigator === 'undefined' ? undefined : navigator.platform);
 
 type PasswordStrength = 'weak' | 'fair' | 'good' | 'strong';
 
@@ -228,6 +232,9 @@ export function CreateVaultDialog({
               you'll be asked to insert and touch your security key. The key&apos;s PRF
               extension produces the encryption secret — losing the key means losing the
               vault, so consider enrolling a backup key later.
+              {IS_MAC
+                ? " On macOS you'll only be asked to touch the key, not for its PIN."
+                : null}
             </p>
           ) : (
             <>

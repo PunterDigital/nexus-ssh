@@ -63,6 +63,7 @@ test('hardware key: a passwordless vault unlocks with its PRF output after a res
   expect(await page.evaluate((p) => window.nexus.hardwareKey.getInfo(p), vaultPath)).toEqual({
     ...CREDENTIAL,
     passwordless: true,
+    userVerification: 'preferred', // no mode passed: stored as before #6042
   });
 
   const wrong = await page.evaluate(

@@ -68,8 +68,30 @@ describe('hardware-key store', () => {
     expect(hardwareKeyManager.isSetup('Vault')).toBe(true);
     expect(readdirSync(getStoreDir())).toEqual(['Vault.hwkey']); // no .tmp left behind
     expect(readFileSync(path.join(getStoreDir(), 'Vault.hwkey'), 'utf8')).not.toContain('cred-1');
-    await expect(hardwareKeyManager.getCredentialInfo('Vault')).resolves.toEqual(info);
+    await expect(hardwareKeyManager.getCredentialInfo('Vault')).resolves.toEqual({ ...info, userVerification: 'preferred' });
     expect(await hardwareKeyManager.unwrapDbKey('Vault', Buffer.from(prf))).toEqual(dbKey);
+  });
+
+  it('keeps the user-verification mode a credential was enrolled with (#6042)', async () => {
+    // Records from before #6042 carry no mode: they were enrolled with "preferred".
+    await expect(hardwareKeyManager.getCredentialInfo('Vault')).resolves.toBeNull();
+    await setup('Old');
+    await expect(hardwareKeyManager.getCredentialInfo('Old')).resolves.toMatchObject({
+      userVerification: 'preferred',
+    });
+
+    await hardwareKeyManager.setup({
+      vaultId: 'Mac',
+      dbKey: Buffer.from(dbKey),
+      prfOutput: Buffer.from(prf),
+      ...info,
+      userVerification: 'discouraged',
+    });
+    await expect(hardwareKeyManager.getCredentialInfo('Mac')).resolves.toEqual({
+      ...info,
+      userVerification: 'discouraged',
+    });
+    expect(await hardwareKeyManager.unwrapDbKey('Mac', Buffer.from(prf))).toEqual(dbKey);
   });
 
   it('refuses a different PRF output', async () => {
@@ -88,7 +110,7 @@ describe('hardware-key store', () => {
     fake.generation = 2;
     expect(await hardwareKeyManager.unwrapDbKey('Vault', Buffer.from(prf))).toEqual(dbKey);
     expect(readFileSync(file, 'utf8').startsWith('v2:')).toBe(true);
-    await expect(hardwareKeyManager.getCredentialInfo('Vault')).resolves.toEqual(info);
+    await expect(hardwareKeyManager.getCredentialInfo('Vault')).resolves.toEqual({ ...info, userVerification: 'preferred' });
   });
 
   it('reports a missing or unreadable store', async () => {

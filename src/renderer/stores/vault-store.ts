@@ -184,6 +184,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
         prfOutput: enroll.prfOutput,
         rpId: enroll.rpId,
         userHandle: enroll.userHandle,
+        userVerification: enroll.userVerification,
       });
       set({ unlocked: true, loading: false });
       await get().loadAll();
@@ -201,6 +202,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
         credentialId: info.credentialId,
         prfSalt: info.prfSalt,
         rpId: info.rpId,
+        userVerification: info.userVerification,
       });
       await window.nexus.hardwareKey.unlock({
         vaultPath,
@@ -222,6 +224,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
       prfOutput: enroll.prfOutput,
       rpId: enroll.rpId,
       userHandle: enroll.userHandle,
+      userVerification: enroll.userVerification,
     });
   },
 
