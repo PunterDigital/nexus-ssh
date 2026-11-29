@@ -21,6 +21,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 const sodium = require('libsodium-wrappers-sumo');
 import * as kdf from '../kdf';
+import {
+  normalizeUserVerification,
+  type HardwareKeyUserVerification,
+} from '../../shared/hardware-key';
 
 export interface HardwareKeyCredentialInfo {
   /** Base64url-encoded WebAuthn credential ID. */
@@ -33,9 +37,15 @@ export interface HardwareKeyCredentialInfo {
   userHandle: string;
   /** Marks vaults that were created without a master password. */
   passwordless: boolean;
+  /**
+   * The WebAuthn userVerification the credential was enrolled with; unlock repeats it
+   * (#6042). Records from before it have none and read back as `preferred`.
+   */
+  userVerification: HardwareKeyUserVerification;
 }
 
-interface StoredHardwareKeyData extends HardwareKeyCredentialInfo {
+interface StoredHardwareKeyData extends Omit<HardwareKeyCredentialInfo, 'userVerification'> {
+  userVerification?: HardwareKeyUserVerification;
   wrappedWrappingKey: { nonce: string; ciphertext: string };
   wrappedDbKey: { nonce: string; ciphertext: string };
   createdAt: string;
@@ -109,6 +119,8 @@ export interface SetupHardwareKeyOptions {
   rpId: string;
   userHandle: string;
   passwordless: boolean;
+  /** Omitted by older callers: stored as `preferred`. */
+  userVerification?: HardwareKeyUserVerification;
 }
 
 class HardwareKeyManager {
@@ -139,6 +151,7 @@ class HardwareKeyManager {
         rpId: options.rpId,
         userHandle: options.userHandle,
         passwordless: options.passwordless,
+        userVerification: normalizeUserVerification(options.userVerification),
         wrappedWrappingKey: {
           nonce: wrappedWrappingKey.nonce.toString('base64'),
           ciphertext: wrappedWrappingKey.ciphertext.toString('base64'),
@@ -222,6 +235,7 @@ class HardwareKeyManager {
       rpId: stored.rpId,
       userHandle: stored.userHandle,
       passwordless: stored.passwordless,
+      userVerification: normalizeUserVerification(stored.userVerification),
     };
   }
 
