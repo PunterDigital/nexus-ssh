@@ -64,6 +64,7 @@ const nexusAPI = {
         rpId: string;
         userHandle: string;
         passwordless: boolean;
+        userVerification: 'preferred' | 'discouraged';
       }>('hwkey:get-info', vaultPath),
     setup: (payload: {
       credentialId: string;
@@ -71,6 +72,7 @@ const nexusAPI = {
       prfOutput: string;
       rpId: string;
       userHandle: string;
+      userVerification?: 'preferred' | 'discouraged';
     }) => call('hwkey:setup', payload),
     createPasswordless: (payload: {
       name?: string;
@@ -79,6 +81,7 @@ const nexusAPI = {
       prfOutput: string;
       rpId: string;
       userHandle: string;
+      userVerification?: 'preferred' | 'discouraged';
     }) => call<string>('hwkey:create-passwordless', payload),
     unlock: (payload: { vaultPath: string; prfOutput: string }) =>
       call<string>('hwkey:unlock', payload),

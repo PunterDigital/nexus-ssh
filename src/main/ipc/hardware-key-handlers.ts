@@ -11,6 +11,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 const sodium = require('libsodium-wrappers-sumo');
 import { IPC, VAULT_FILE_EXTENSION } from '../../shared/constants';
+import { normalizeUserVerification } from '../../shared/hardware-key';
 import { vaultEngine } from '../vault/index';
 import { hardwareKeyManager } from '../hardware-key/index';
 import { initSodium, zeroBuffer } from '../kdf';
@@ -42,6 +43,8 @@ interface SetupPayload {
   prfOutput: string; // base64
   rpId: string;
   userHandle: string;
+  /** How the credential was enrolled (#6042); unlock repeats it. */
+  userVerification?: string;
 }
 
 interface CreatePasswordlessPayload extends SetupPayload {
@@ -102,6 +105,7 @@ export function registerHardwareKeyHandlers(): void {
           prfSalt: payload.prfSalt,
           rpId: payload.rpId,
           userHandle: payload.userHandle,
+          userVerification: normalizeUserVerification(payload.userVerification),
           passwordless: false,
         });
       } finally {
@@ -153,6 +157,7 @@ export function registerHardwareKeyHandlers(): void {
           prfSalt: payload.prfSalt,
           rpId: payload.rpId,
           userHandle: payload.userHandle,
+          userVerification: normalizeUserVerification(payload.userVerification),
           passwordless: true,
         });
 
