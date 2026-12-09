@@ -23,7 +23,7 @@
     "test:e2e": "pnpm build && playwright test"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1184.0",
+    "@aws-sdk/client-s3": "^3.1185.0",
     "@journeyapps/sqlcipher": "^5.3.1",
     "basic-ftp": "^6.2.6",
     "electron-updater": "^6.8.11",
@@ -54,7 +54,7 @@
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "lucide-react": "^1.87.0",
+    "lucide-react": "^1.88.0",
     "postcss": "^8.5.34",
     "prettier": "^3.10.2",
     "react": "^19.3.1",
