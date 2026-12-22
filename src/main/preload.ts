@@ -404,3 +404,14 @@ contextBridge.exposeInMainWorld('nexus', nexusAPI);
 
 // Type declaration for renderer access
 export type NexusAPI = typeof nexusAPI;
+
+// The header's room for the macOS window buttons is plain CSS on these two classes (globals.css,
+// #6149), so it's right from the first paint and doesn't depend on which view is showing.
+if (process.platform === 'darwin') {
+  window.addEventListener('DOMContentLoaded', () => {
+    document.documentElement.classList.add('platform-darwin');
+  });
+  ipcRenderer.on('window:full-screen', (_event, fullScreen: boolean) => {
+    document.documentElement.classList.toggle('window-full-screen', fullScreen);
+  });
+}
