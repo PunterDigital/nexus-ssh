@@ -336,6 +336,12 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   → stores reset → `showVaultPicker()`, so the lock screen opens on the picker even with one vault.
   The header Lock button (`vault:lock`) keeps sessions open; only the switch and the idle/OS lock
   close them. No command palette exists yet (`commandPaletteOpen` in ui-store is unused).
+- macOS window buttons (#6149): `titleBarStyle: 'hiddenInset'` draws them over `AppHeader`. The room for them
+  is CSS on `<html class="platform-darwin window-full-screen">` (set in `preload.ts`), and has to match
+  `trafficLightPosition` in `main/index.ts`. The header is also the window's drag area there: anything new that is
+  clickable in it, or opens over it, needs `-webkit-app-region: no-drag` (globals.css), or macOS swallows
+  the click. Playwright's clicks skip the OS, so E2E can't catch that: `tests/e2e/mac-window-buttons.spec.ts` checks the computed
+  style. It emits `enter-full-screen` instead of really going full screen, which would take over Shay's display.
 - Locking: `securityManager.lockVault()` (main) closes the vault, drops SSH + SFTP sessions and sends
   `security:vault-locked`; the renderer's `useVaultLocked` (App.tsx) resets the vault/terminal/SFTP
   stores and shows the lock screen. E2E triggers it with `app.evaluate(({ powerMonitor }) =>

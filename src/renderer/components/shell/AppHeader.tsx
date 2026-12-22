@@ -7,6 +7,7 @@ import { SessionTabs } from './SessionTabs';
 // ============================================================
 // AppHeader — app name, open session tabs, lock and settings (#2365).
 // Navigation between views lives in the sidebar; the header is for sessions.
+// On macOS it leaves room for the window buttons and moves the window (.app-header, globals.css).
 // ============================================================
 
 export const AppHeader: React.FC = () => {
@@ -23,7 +24,7 @@ export const AppHeader: React.FC = () => {
   const settingsActive = currentView === 'settings';
 
   return (
-    <header className="no-select flex h-11 shrink-0 items-center gap-3 border-b border-line bg-surface-sunken px-3">
+    <header className="app-header no-select flex h-11 shrink-0 items-center gap-3 border-b border-line bg-surface-sunken px-3">
       <span className="shrink-0 text-body font-semibold tracking-wide text-accent">
         Nexus
       </span>

@@ -124,6 +124,9 @@ function createWindow(): void {
     skipTaskbar: isTestProfile,
     backgroundColor: '#1a1b2e',
     titleBarStyle: 'hiddenInset',
+    // macOS: centred in the 44 px header, which keeps its left side free for them (.app-header
+    // in globals.css, #6149).
+    trafficLightPosition: { x: 14, y: 15 },
     webPreferences: {
       backgroundThrottling: !isTestProfile,
       preload: path.join(__dirname, 'preload.js'),
@@ -178,6 +181,11 @@ function createWindow(): void {
     if (isTestProfile) mainWindow?.showInactive();
     else mainWindow?.show();
   });
+
+  // macOS hides the window buttons in full screen, so the header takes their space back (#6149).
+  const win = mainWindow;
+  win.on('enter-full-screen', () => win.webContents.send('window:full-screen', true));
+  win.on('leave-full-screen', () => win.webContents.send('window:full-screen', false));
 
   mainWindow.on('closed', () => {
     mainWindow = null;

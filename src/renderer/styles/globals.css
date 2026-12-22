@@ -413,10 +413,22 @@ body,
 
 /* ── Electron window drag region ─────────────────────────── */
 
-.drag-region {
+/* macOS only (the classes on <html> come from preload.ts): the window has no title bar there
+ * (titleBarStyle 'hiddenInset'), so the close/minimise/zoom buttons sit on the app's own header
+ * and the header is what moves the window (#6149). */
+
+/* 14 px in from the left (trafficLightPosition in main/index.ts) + 60 px of buttons + a gap.
+ * In px, not rem: the buttons don't grow with the interface font size. Full screen hides them. */
+.platform-darwin:not(.window-full-screen) .app-header {
+  padding-left: 86px;
+}
+
+.platform-darwin .app-header {
   -webkit-app-region: drag;
 }
 
-.no-drag {
+/* Whatever is clickable in the header, or can open on top of it, still gets its clicks. */
+.platform-darwin .app-header :is(button, [data-tab-id]),
+.platform-darwin :is([role='menu'], [role='dialog'], [role='alertdialog'], [role='alert'], [role='status']) {
   -webkit-app-region: no-drag;
 }
