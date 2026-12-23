@@ -371,6 +371,10 @@ runners). Prebuilt binaries live in per-arch folders (`lib/binding/napi-v6-<plat
 macOS CI job also downloads the darwin-x64 binary and both Mac builds load the right one at runtime.
 sqlcipher 5.3.1 still asks for `@mapbox/node-pre-gyp` 1.x (tar 6, old brace-expansion: critical/high
 advisories); `pnpm-workspace.yaml` overrides it to 2.x, which keeps the same `find()` / `install` CLI.
+tar is pinned to one 8.x for the whole tree (#6289; 7.x has advisories fixed only in 8). tar 8 has no
+streams, so node-pre-gyp's `install` is patched (`patches/`, takes the download as `input`) and node-gyp
+is lifted to 13. Test a change here with a fresh install and `--config.side-effects-cache=false`:
+otherwise pnpm reuses the already downloaded binary and the install script never runs.
 The packaged app loads it at runtime (`lib/sqlite3-binding.js`), so test the packaged build after
 touching it.
 Stay on 5.3.x: sqlcipher 6.0 dropped Windows and all prebuilt binaries (source builds on macOS/Linux
