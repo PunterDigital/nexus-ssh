@@ -39,7 +39,12 @@ case "${1:-}" in
     pnpm install --frozen-lockfile
     pnpm build
     echo "== Intel (x64) SQLCipher binary next to the arm64 one"
-    (cd node_modules/@journeyapps/sqlcipher && ./node_modules/.bin/node-pre-gyp install --target_arch=x64 --update-binary)
+    # Resolved by Node, not through .bin: pnpm leaves an old shim there when a patch moves the package.
+    (
+      cd -P node_modules/@journeyapps/sqlcipher
+      node "$(node -p "require.resolve('@mapbox/node-pre-gyp/bin/node-pre-gyp', { paths: [process.cwd()] })")" install --target_arch=x64 --update-binary
+      ls lib/binding
+    )
     pnpm exec electron-builder --mac --publish never
 
     for app in dist-release/mac/Nexus.app dist-release/mac-arm64/Nexus.app; do
