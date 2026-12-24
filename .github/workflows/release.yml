@@ -15,8 +15,10 @@ jobs:
         include:
           - os: windows-latest
             target: --win
-          - os: macos-latest
-            target: --mac
+          # macOS is built on Shay's Mac and attached afterwards: scripts/release-mac.sh (Dec 24,
+          # GitHub's macOS runners were never free). With a dedicated Mac runner, add it here again:
+          # - os: macos-latest
+          #   target: --mac
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

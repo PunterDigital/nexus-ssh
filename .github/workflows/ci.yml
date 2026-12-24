@@ -65,10 +65,12 @@ jobs:
             target: --win
             artifacts: |
               dist-release/*.exe
-          - os: macos-latest
-            target: --mac
-            artifacts: |
-              dist-release/*.dmg
+          # macOS is off for now (Shay, Dec 24): GitHub's macOS runners were never free. Shay is
+          # setting up a Mac runner; add it here again. The macOS steps below are still in place:
+          # - os: macos-latest
+          #   target: --mac
+          #   artifacts: |
+          #     dist-release/*.dmg
     runs-on: ${{ matrix.os }}
     # Steps (not the job) carry the release-bump skip: a skipped matrix job reports one
     # unexpanded check name, and the required per-OS checks would never arrive.

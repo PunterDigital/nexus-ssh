@@ -324,6 +324,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   call `bringToFront()` or `BrowserWindow.focus()`; DOM `locator.focus()` is fine. Check a full run
   with a foreground-window logger (`GetForegroundWindow` poll, see the playbook) after touching
   window creation.
+- **Tests never touch the real macOS keychain** (Dec 24): a test profile runs with `use-mock-keychain`
+  (`src/main/index.ts`). Without it every new ad-hoc signed build made macOS ask for the login password for
+  "nexus-ssh Safe Storage" (the installed app's entry), once per test copy, and the stacked windows got stuck.
 - **Update checks in tests:** a `NEXUS_USER_DATA_DIR` profile never checks for updates, so E2E of the
   packaged app never reaches GitHub. `NEXUS_UPDATE_TEST_URL=<url>` turns on notify mode against a
   local fake of the GitHub "latest release" JSON (`tests/e2e/updater.spec.ts`).
@@ -382,9 +385,16 @@ only), so Dependabot ignores its majors (#3271). Replacing it means a vault-form
 
 ## CI / release
 
-- `ci.yml`: ubuntu typecheck/lint/unit/build → windows + macOS E2E + package (artifacts kept 7 days).
-- `release.yml`: on `v*` tag (must equal `package.json` version) builds Windows NSIS `.exe` and macOS
-  `.dmg` (x64 + arm64), then creates the GitHub Release with `latest.yml` for electron-updater.
+- `ci.yml`: ubuntu typecheck/lint/unit/build → windows E2E + package (artifacts kept 7 days).
+  macOS is off since Dec 24 (Shay: GitHub's macOS runners were never free; he's setting up a Mac
+  runner). To bring it back: the commented matrix entry in `ci.yml`, plus the required check
+  "E2E + package (<os>)" on `main`. Until then nothing in CI tests the Mac build: run the E2E
+  suite and `electron-builder --mac` on the Mac for changes that touch it.
+- `release.yml`: on `v*` tag (must equal `package.json` version) builds the Windows NSIS `.exe`, then creates
+  the GitHub Release with `latest.yml` for electron-updater. **The macOS `.dmg` files (x64 + arm64) are built
+  on the Mac** (Shay, Dec 24): on the merged release commit, `scripts/release-mac.sh build` (builds, checks,
+  E2E on the packaged app), then push the tag, wait for the Release workflow, then
+  `scripts/release-mac.sh upload`. A release is complete with 8 assets.
 - macOS builds are ad-hoc signed by `scripts/after-pack.js` (kept from electron-builder 25, which could not ad-hoc sign itself;
   `identity: null`, hardened runtime off). CI runs `codesign --verify --deep --strict`. Windows unsigned.
 - App icon (#2733): `resources/icon.svg` is the source; `scripts/make-icons.mjs` renders `icon.png` /
