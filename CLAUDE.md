@@ -324,6 +324,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   call `bringToFront()` or `BrowserWindow.focus()`; DOM `locator.focus()` is fine. Check a full run
   with a foreground-window logger (`GetForegroundWindow` poll, see the playbook) after touching
   window creation.
+- **Tests never touch the real macOS keychain** (Dec 24): a test profile runs with `use-mock-keychain`
+  (`src/main/index.ts`). Without it every new ad-hoc signed build made macOS ask for the login password for
+  "nexus-ssh Safe Storage" (the installed app's entry), once per test copy, and the stacked windows got stuck.
 - **Update checks in tests:** a `NEXUS_USER_DATA_DIR` profile never checks for updates, so E2E of the
   packaged app never reaches GitHub. `NEXUS_UPDATE_TEST_URL=<url>` turns on notify mode against a
   local fake of the GitHub "latest release" JSON (`tests/e2e/updater.spec.ts`).

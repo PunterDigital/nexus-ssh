@@ -47,6 +47,9 @@ const isTestProfile = !!process.env.NEXUS_USER_DATA_DIR;
 if (isTestProfile) {
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  // Never the real login keychain: it holds the installed app's key, and macOS asks for the
+  // login password for every new ad-hoc signed build, once per running copy (Dec 24).
+  if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
 }
 
 // WebAuthn (used for hardware-key vault unlock) requires the renderer's
