@@ -382,7 +382,12 @@ only), so Dependabot ignores its majors (#3271). Replacing it means a vault-form
 
 ## CI / release
 
-- `ci.yml`: ubuntu typecheck/lint/unit/build → windows + macOS E2E + package (artifacts kept 7 days).
+- `ci.yml`: ubuntu typecheck/lint/unit/build → windows E2E + package (artifacts kept 7 days).
+  macOS is off since Dec 24 (Shay: GitHub's macOS runners were never free; he's setting up a Mac
+  runner). To bring it back: the commented matrix entry in `ci.yml`, plus the required check
+  "E2E + package (<os>)" on `main`. Until then nothing in CI tests the Mac build: run the E2E
+  suite and `electron-builder --mac` on the Mac for changes that touch it. `release.yml` still
+  builds macOS.
 - `release.yml`: on `v*` tag (must equal `package.json` version) builds Windows NSIS `.exe` and macOS
   `.dmg` (x64 + arm64), then creates the GitHub Release with `latest.yml` for electron-updater.
 - macOS builds are ad-hoc signed by `scripts/after-pack.js` (kept from electron-builder 25, which could not ad-hoc sign itself;
