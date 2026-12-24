@@ -386,10 +386,12 @@ only), so Dependabot ignores its majors (#3271). Replacing it means a vault-form
   macOS is off since Dec 24 (Shay: GitHub's macOS runners were never free; he's setting up a Mac
   runner). To bring it back: the commented matrix entry in `ci.yml`, plus the required check
   "E2E + package (<os>)" on `main`. Until then nothing in CI tests the Mac build: run the E2E
-  suite and `electron-builder --mac` on the Mac for changes that touch it. `release.yml` still
-  builds macOS.
-- `release.yml`: on `v*` tag (must equal `package.json` version) builds Windows NSIS `.exe` and macOS
-  `.dmg` (x64 + arm64), then creates the GitHub Release with `latest.yml` for electron-updater.
+  suite and `electron-builder --mac` on the Mac for changes that touch it.
+- `release.yml`: on `v*` tag (must equal `package.json` version) builds the Windows NSIS `.exe`, then creates
+  the GitHub Release with `latest.yml` for electron-updater. **The macOS `.dmg` files (x64 + arm64) are built
+  on the Mac** (Shay, Dec 24): on the merged release commit, `scripts/release-mac.sh build` (builds, checks,
+  E2E on the packaged app), then push the tag, wait for the Release workflow, then
+  `scripts/release-mac.sh upload`. A release is complete with 8 assets.
 - macOS builds are ad-hoc signed by `scripts/after-pack.js` (kept from electron-builder 25, which could not ad-hoc sign itself;
   `identity: null`, hardened runtime off). CI runs `codesign --verify --deep --strict`. Windows unsigned.
 - App icon (#2733): `resources/icon.svg` is the source; `scripts/make-icons.mjs` renders `icon.png` /
