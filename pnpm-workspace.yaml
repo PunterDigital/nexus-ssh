@@ -9,7 +9,16 @@ allowBuilds:
 
 overrides:
   # sqlcipher still pins node-pre-gyp 1.x, which drags in tar 6 and an old brace-expansion
-  # (high/critical advisories). 2.x keeps the same find()/install API on tar 7.
+  # (high/critical advisories). 2.x keeps the same find()/install API.
   '@journeyapps/sqlcipher>@mapbox/node-pre-gyp': ^2.0.3
-  # Build tooling (@electron/rebuild, node-gyp, cacache) pins tar 6 (high/critical advisories); dev-only, 7.x is API-compatible for header extraction.
-  "tar@<7": ^7.5.21
+  # tar 7 has 21 advisories fixed only in tar 8 (#6289). tar 8 dropped streams, so its users differ:
+  # app-builder-lib only awaits calls on files (fine as is), node-gyp 13 is made for tar 8,
+  # and node-pre-gyp needs the patch below.
+  tar: 8.1.10
+  "node-gyp@<13": ^13.2.0
+
+patchedDependencies:
+  # `node-pre-gyp install` (downloads the SQLCipher binary) piped into tar's stream; tar 8 takes it as
+  # `input`. Only lib/install.js is patched: its package/testpackage commands aren't used here.
+  # Drop the patch once node-pre-gyp itself depends on tar 8.
+  '@mapbox/node-pre-gyp@2.0.3': patches/@mapbox__node-pre-gyp@2.0.3.patch
