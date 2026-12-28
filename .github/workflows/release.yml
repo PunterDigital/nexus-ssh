@@ -17,8 +17,9 @@ jobs:
         include:
           - os: windows-latest
             target: --win
-          # If GitHub has no free Mac, rerun the job later or use scripts/release-mac.sh on a Mac.
-          - os: macos-latest
+          # macos-15: on Dec 28 it got a machine in 5 minutes while macos-latest got none (#7473). If
+          # GitHub has no free Mac, rerun the job later or use scripts/release-mac.sh on a Mac.
+          - os: macos-15
             target: --mac
     runs-on: ${{ matrix.os }}
     permissions:
