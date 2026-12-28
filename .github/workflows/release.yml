@@ -8,18 +8,51 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build (${{ matrix.os }})
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            target: --win
-          # macOS is built on Shay's Mac and attached afterwards: scripts/release-mac.sh (Dec 24,
-          # GitHub's macOS runners were never free). With a dedicated Mac runner, add it here again:
-          # - os: macos-latest
-          #   target: --mac
-    runs-on: ${{ matrix.os }}
+  # Windows and macOS are separate chains (#7473): GitHub often has no free Mac, and that mustn't hold up
+  # the Windows release. release-retry.yml reruns a Mac build that never got a machine.
+  windows:
+    name: Build Windows
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Check tag matches package.json version
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm exec electron-builder --win --publish never
+      # Proof that these files came from this workflow and commit, for anyone who wants to check one.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist-release/*.exe
+            dist-release/latest.yml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-Windows
+          path: |
+            dist-release/*.exe
+            dist-release/*.exe.blockmap
+            dist-release/latest.yml
+          if-no-files-found: error
+
+  macos:
+    name: Build macOS
+    runs-on: macos-15
     permissions:
       contents: read
       id-token: write
@@ -42,50 +75,102 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - name: Add the Intel (x64) SQLCipher binary alongside arm64
-        if: runner.os == 'macOS'
         working-directory: node_modules/@journeyapps/sqlcipher
+        # Resolved by Node, not through .bin: pnpm leaves an old shim there when a patch moves the package.
         run: |
-          ./node_modules/.bin/node-pre-gyp install --target_arch=x64 --update-binary
+          node "$(node -p "require.resolve('@mapbox/node-pre-gyp/bin/node-pre-gyp', { paths: [process.cwd()] })")" install --target_arch=x64 --update-binary
           ls lib/binding
-      - run: pnpm exec electron-builder ${{ matrix.target }} --publish never
-      # Proof that these files came from this workflow and commit. scripts/release-mac.sh asks for it
-      # before it signs the installer (#7473).
+      - run: pnpm exec electron-builder --mac --publish never
+      # CI has no macOS job, so the Mac app gets its checks here.
+      - name: Check the macOS apps
+        run: |
+          for app in dist-release/mac/Nexus.app dist-release/mac-arm64/Nexus.app; do
+            echo "== $app ($(lipo -archs "$app/Contents/MacOS/Nexus"))"
+            node scripts/check-asar.mjs "$app/Contents/Resources/app.asar"
+            icon=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app/Contents/Info.plist")
+            cmp resources/icon.icns "$app/Contents/Resources/${icon%.icns}.icns"
+            codesign --verify --deep --strict "$app"
+          done
+          NEXUS_E2E_EXECUTABLE="$PWD/dist-release/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
-            dist-release/*.exe
-            dist-release/latest*.yml
+            dist-release/*.dmg
+            dist-release/latest-mac.yml
       - uses: actions/upload-artifact@v7
         with:
-          name: release-${{ runner.os }}
+          name: release-macOS
           path: |
-            dist-release/*.exe
-            dist-release/*.exe.blockmap
             dist-release/*.dmg
             dist-release/*.dmg.blockmap
-            dist-release/latest*.yml
+            dist-release/latest-mac.yml
           if-no-files-found: error
 
+  # Infisical only signs for the "release" environment, which only runs for v* tags, and only admins can
+  # create those (#7473). Its three secrets are addresses, not credentials: kept there to stay out of logs.
   publish:
-    name: Draft GitHub Release
-    needs: build
+    name: Sign and publish
+    needs: windows
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          name: release-Windows
           path: out
-          merge-multiple: true
-      # A draft: scripts/release-mac.sh upload adds the signature and the macOS files, then publishes.
-      - name: Create draft release
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Sign
+        env:
+          INFISICAL_URL: ${{ secrets.INFISICAL_URL }}
+          INFISICAL_KEY_ID: ${{ secrets.INFISICAL_KEY_ID }}
+          INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          node scripts/sign-update.mjs sign "$v" "out/Nexus-Setup-$v.exe"
+          [ "$(ls out | wc -l)" -eq 4 ] || { ls out; echo "::error::Expected 4 files"; exit 1; }
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -la out
           gh release create "$GITHUB_REF_NAME" out/* \
             --title "Nexus ${GITHUB_REF_NAME}" \
             --generate-notes \
-            --draft \
             --verify-tag
+
+  publish-macos:
+    name: Sign and add macOS
+    needs: [macos, publish]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-macOS
+          path: out
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Sign
+        env:
+          INFISICAL_URL: ${{ secrets.INFISICAL_URL }}
+          INFISICAL_KEY_ID: ${{ secrets.INFISICAL_KEY_ID }}
+          INFISICAL_IDENTITY_ID: ${{ secrets.INFISICAL_IDENTITY_ID }}
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          node scripts/sign-update.mjs sign "$v" "out/Nexus-$v-arm64.dmg" "out/Nexus-$v-x64.dmg"
+          [ "$(ls out | wc -l)" -eq 7 ] || { ls out; echo "::error::Expected 7 files"; exit 1; }
+      # Fails when a file is already there: a published asset is never replaced silently.
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" out/*

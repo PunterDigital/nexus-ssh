@@ -1,15 +1,11 @@
 #!/bin/bash
-# The Mac's part of a release: the macOS build (GitHub's macOS runners were never free, Dec 24) and
-# the signatures on the Windows installer and the .dmg files (#7473, scripts/sign-update.mjs). release.yml builds Windows
-# and leaves a draft release, which nobody sees until `upload` has added them.
+# Backup for when GitHub has no free Mac: normally .github/workflows/release.yml builds, signs and
+# publishes everything after a tag push. Needs the signing access in this Mac's keychain
+# (scripts/sign-update.mjs).
 #
-#   scripts/release-mac.sh build    on the release commit, BEFORE pushing the tag: builds both
-#                                   .dmg files and runs the checks CI used to run
-#   scripts/release-mac.sh upload   after the Release workflow is done: checks the Windows
-#                                   installer, signs it and both .dmg files, attaches everything and
-#                                   publishes the release
-#
-# Build first: a build that fails here then stops the release before anyone sees it.
+#   scripts/release-mac.sh build    on the release commit: builds both .dmg files and runs the checks
+#   scripts/release-mac.sh publish  once the workflow has published Windows: signs both files and adds
+#                                   them to the release
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +16,7 @@ version=$(node -p "require('./package.json').version")
 tag="v$version"
 commit=$(git rev-parse HEAD)
 dmgs=("dist-release/Nexus-$version-arm64.dmg" "dist-release/Nexus-$version-x64.dmg")
-# Which commit dist-release was built from, so upload can't attach another build.
+# Which commit dist-release was built from, so publish can't attach another build.
 stamp=dist-release/.mac-build
 files=(
   "dist-release/Nexus-$version-arm64.dmg"
@@ -66,31 +62,22 @@ case "${1:-}" in
 
     clean_tree
     echo "$version $commit" > "$stamp"
-    echo "Built and checked $tag for macOS from $commit. Next: push the tag, then: scripts/release-mac.sh upload"
+    echo "Built and checked $tag for macOS from $commit. Next: push the tag if it isn't there yet, then: scripts/release-mac.sh publish"
     ;;
-  upload)
+  publish)
     [ "$(cat "$stamp" 2>/dev/null)" = "$version $commit" ] || { echo "dist-release isn't a checked build of $commit: run 'build' first." >&2; exit 1; }
     tagged=$(gh api "repos/$repo/commits/$tag" --jq .sha)
     [ "$tagged" = "$commit" ] || { echo "$tag is $tagged, this build is $commit." >&2; exit 1; }
-    exe="Nexus-Setup-$version.exe"
-    win=$(mktemp -d)
-    gh release download "$tag" -R "$repo" -D "$win" -p "$exe" -p latest.yml
-    echo "== Built by our release workflow, from this commit?"
-    # Whoever can change a release's files can't make this proof, so a swapped installer stops here
-    # instead of getting our signature.
-    for file in "$exe" latest.yml; do
-      gh attestation verify "$win/$file" -R "$repo" \
-        --signer-workflow "$repo/.github/workflows/release.yml" \
-        --source-digest "$commit" --source-ref "refs/tags/$tag" --deny-self-hosted-runners
-    done
-    node scripts/sign-update.mjs sign "$version" "$win/$exe" "${dmgs[@]}"
+    # So the workflow can't add its own Mac build when a machine comes free after all.
+    run=$(gh run list -R "$repo" --workflow release.yml --commit "$commit" --event push -L 1 --json databaseId,status --jq '.[0]|select(.status != "completed")|.databaseId')
+    [ -z "$run" ] || gh run cancel "$run" -R "$repo"
+    node scripts/sign-update.mjs sign "$version" "${dmgs[@]}"
     # Fails when a file is already there: a published asset is never replaced silently.
-    gh release upload "$tag" "${files[@]}" "$win/$exe.sig" "${dmgs[@]/%/.sig}" -R "$repo"
-    gh release edit "$tag" -R "$repo" --draft=false --latest
+    gh release upload "$tag" "${files[@]}" "${dmgs[@]/%/.sig}" -R "$repo"
     gh release view "$tag" -R "$repo" --json assets --jq '.assets[].name'
     ;;
   *)
-    echo "Usage: scripts/release-mac.sh build|upload" >&2
+    echo "Usage: scripts/release-mac.sh build|publish" >&2
     exit 2
     ;;
 esac

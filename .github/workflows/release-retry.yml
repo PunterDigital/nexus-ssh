@@ -1,0 +1,29 @@
+name: Retry the macOS release
+
+# GitHub cancels a job that got no Mac within 15 minutes. This starts such a build again every hour
+# (#7473). It only touches a build that never got a machine: a real failure stays red for a person.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list --workflow release.yml --event push -L 1 --json databaseId,status,headBranch,createdAt \
+            --jq '.[] | select(.status == "completed" and (.headBranch | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) and (now - (.createdAt | fromdate) < 259200)) | .databaseId')
+          [ -n "$run" ] || { echo "No finished release run from the last 3 days."; exit 0; }
+          waiting=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" \
+            --jq '[.jobs[] | select(.name == "Build macOS" and .conclusion == "cancelled" and (.runner_name // "") == "")] | length')
+          [ "$waiting" -gt 0 ] || { echo "Run $run has no Mac build that missed out on a machine."; exit 0; }
+          gh run rerun "$run" --failed
+          echo "Started run $run again."

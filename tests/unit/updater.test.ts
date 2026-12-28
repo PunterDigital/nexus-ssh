@@ -241,6 +241,10 @@ describe('Updater: notify mode (macOS)', () => {
     const { updater } = makeUpdater({ mode: 'notify', fetchLatestVersion: async () => '0.1.4' });
     expect((await updater.check()).state).toBe('up-to-date');
   });
+  it('says nothing about a release that has no macOS file yet (#7473)', async () => {
+    const { updater } = makeUpdater({ mode: 'notify', fetchLatestVersion: async () => null });
+    expect((await updater.check()).state).toBe('up-to-date');
+  });
   it('turns a failed lookup into an error status', async () => {
     const { updater } = makeUpdater({
       mode: 'notify',
@@ -322,6 +326,12 @@ describe('fetchLatestReleaseVersion', () => {
 
   it('reads tag_name without the v', async () => {
     expect(await fetchLatestReleaseVersion('u', 'ua', respond(200, { tag_name: 'v0.1.5' }))).toBe('0.1.5');
+  });
+  it('waits for the file this platform needs', async () => {
+    const release = (...names: string[]) => respond(200, { tag_name: 'v0.8.0', assets: names.map((name) => ({ name })) });
+    expect(await fetchLatestReleaseVersion('u', 'ua', release('Nexus-Setup-0.8.0.exe', 'x.dmg.sig'), '.dmg')).toBeNull();
+    expect(await fetchLatestReleaseVersion('u', 'ua', release('Nexus-0.8.0-arm64.dmg'), '.dmg')).toBe('0.8.0');
+    expect(await fetchLatestReleaseVersion('u', 'ua', respond(200, { tag_name: 'v0.8.0' }), '.dmg')).toBeNull();
   });
   it('rejects HTTP errors and missing versions', async () => {
     await expect(fetchLatestReleaseVersion('u', 'ua', respond(403, {}))).rejects.toThrow(/403/);

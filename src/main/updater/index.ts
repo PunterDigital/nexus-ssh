@@ -61,6 +61,8 @@ export const updater = new Updater({
     fetchLatestReleaseVersion(
       testFeedUrl ?? LATEST_RELEASE_API_URL,
       `Nexus/${app.getVersion()}`,
+      fetch,
+      process.platform === 'darwin' && !testFeedUrl ? '.dmg' : undefined,
     ),
   send: (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
