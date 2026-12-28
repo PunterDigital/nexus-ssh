@@ -123,10 +123,12 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
 - Signed updates (#7473): `updater/signature.ts` holds our Ed25519 public key. A downloaded update only
   becomes `downloaded` (installable) after `Nexus-Setup-<v>.exe.sig` from the release matches the version
   and the file's hash. The private key is in Infisical KMS and never leaves it.
-  Release: merge the bump and push the tag. The Release workflow builds Windows and macOS, signs the
-  installer and both `.dmg` files (GitHub's identity token → Infisical, only from the `release` environment,
-  only on `v*` tags, which only admins can create) and publishes 11 files. No free Mac at GitHub: rerun the
-  job, or `scripts/release-mac.sh build` + `publish` on the Mac. The Mac app never downloads an update
+  Release: merge the bump and push the tag. The Release workflow builds and signs Windows and macOS apart
+  (GitHub's identity token → Infisical, only from the `release` environment, only on `v*` tags, which only
+  admins can create): Windows publishes 4 files at once, macOS adds 7 when GitHub has a free Mac.
+  `release-retry.yml` reruns a Mac build that got no machine every hour, for 3 days; or use
+  `scripts/release-mac.sh build` + `publish` on a Mac. Until then the Mac app doesn't mention the new
+  version and the downloads page keeps the previous `.dmg`. The Mac app never downloads an update
   itself, so nothing checks the `.dmg.sig` files yet; they don't replace Apple's Developer ID either.
   A release published without the signature can't be installed by the app. Changing or rotating the
   key locks out every installed app until a manual download: ship the new public key first, signed with the old key.

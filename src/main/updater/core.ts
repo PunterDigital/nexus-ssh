@@ -70,8 +70,8 @@ export interface UpdaterDeps {
   loadInstaller: () => Promise<InstallUpdater>;
   /** `install` mode: throws unless the downloaded installer carries our signature (#7473). */
   verifyDownload: (update: { version: string; file: string }) => Promise<void>;
-  /** `notify` mode: the latest published version. */
-  fetchLatestVersion: () => Promise<string>;
+  /** `notify` mode: the latest published version, null while it has no download for this platform. */
+  fetchLatestVersion: () => Promise<string | null>;
   /** Push a status change to the renderer. */
   send: (status: UpdateStatus) => void;
   log: (message: string) => void;
@@ -162,7 +162,7 @@ export class Updater {
         if (this.status.state === 'checking') this.setStatus({ state: 'up-to-date', mode });
       } else {
         const latest = await this.deps.fetchLatestVersion();
-        if (compareVersions(latest, this.deps.currentVersion) > 0) {
+        if (latest !== null && compareVersions(latest, this.deps.currentVersion) > 0) {
           this.setStatus({ state: 'available', mode, version: latest.replace(/^v/i, '') });
         } else {
           this.setStatus({ state: 'up-to-date', mode });
@@ -243,20 +243,25 @@ export function scheduleUpdateChecks(opts: {
   }, opts.firstDelayMs);
 }
 
-/** `notify` mode: read the latest release's version from the GitHub API (or a test feed). */
+/**
+ * `notify` mode: read the latest release's version from the GitHub API (or a test feed). With
+ * `assetSuffix`, null until the release has such a file: the .dmg files can follow hours later (#7473).
+ */
 export async function fetchLatestReleaseVersion(
   url: string,
   userAgent: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<string> {
+  assetSuffix?: string,
+): Promise<string | null> {
   const res = await fetchImpl(url, {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': userAgent },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`Release lookup failed: HTTP ${res.status}`);
-  const body = (await res.json()) as { tag_name?: unknown };
+  const body = (await res.json()) as { tag_name?: unknown; assets?: Array<{ name: string }> };
   if (typeof body.tag_name !== 'string' || !/^v?\d+\.\d+\.\d+/.test(body.tag_name)) {
     throw new Error('Release lookup returned no version');
   }
+  if (assetSuffix && !body.assets?.some((a) => a.name.endsWith(assetSuffix))) return null;
   return body.tag_name.replace(/^v/i, '');
 }
