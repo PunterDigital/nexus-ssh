@@ -12,7 +12,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 
 /** The signing key's public half (SPKI, DER, Base64). From: node scripts/sign-update.mjs public-key */
-export const UPDATE_PUBLIC_KEY = '';
+export const UPDATE_PUBLIC_KEY = 'MCowBQYDK2VwAyEAn5Py/N+Gza+0PAZKcCpv6SuEBgNeT9fwKGRzgJ07nT8=';
 
 const RELEASES_URL = 'https://github.com/PunterDigital/nexus-ssh/releases/download';
 
