@@ -112,14 +112,22 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   "Download" opens the downloads page, since unsigned apps can't self-update); dev and test profiles
   are off. First check 5 s after launch, then every 6 h; app setting `checkForUpdates` (default on).
   "Install updates automatically" (#4681, app setting `installUpdatesAutomatically`, default off,
-  Windows `install` mode only): `Updater.setAutoInstall` sets electron-updater's
-  `autoInstallOnAppQuit` (read at quit time, so the setting applies at once; main follows it via
-  `onAppSettingChanged`), and the `downloaded` status carries `autoInstall` so the card says
+  Windows `install` mode only): `Updater.installOnQuit` runs the installer from the app's `quit` event
+  (main follows the setting via `onAppSettingChanged`). electron-updater's own `autoInstallOnAppQuit`
+  stays off: it only works when it was on as the download finished, and it skips our check. And the `downloaded` status carries `autoInstall` so the card says
   "will install when you quit" + "Restart now". Nexus never restarts itself for an update.
   Never quit a test build that has downloaded an update with this on: the quit runs the real
   installer over Shay's install.
   electron-updater is an esbuild external loaded with a lazy `require`: a dynamic `import()` of it
   returns an undefined `autoUpdater` in the packaged app.
+- Signed updates (#7473): `updater/signature.ts` holds our Ed25519 public key. A downloaded update only
+  becomes `downloaded` (installable) after `Nexus-Setup-<v>.exe.sig` from the release matches the version
+  and the file's hash. The private key is in Infisical KMS, never on GitHub and never on the Mac.
+  Release: merge the bump, `scripts/release-mac.sh build` (first checks that Infisical can sign), push
+  the tag, wait for the Release workflow (it leaves a **draft**), `scripts/release-mac.sh upload`. That
+  last step checks GitHub's build proof (`gh attestation verify`), signs, attaches 6 files and publishes.
+  A release published without the signature can't be installed by the app. Changing or rotating the
+  key locks out every installed app until a manual download: ship the new public key first, signed with the old key.
 - **Design system (#2364): new UI MUST use it.** Read `docs/design-system.md` before building UI.
   Tokens in `src/renderer/styles/tokens.css` (Tailwind 4 `@theme`: `bg-surface-raised`,
   `text-fg-muted`, `border-line-strong`, `text-body`, `shadow-popover`, …; spacing is Tailwind's

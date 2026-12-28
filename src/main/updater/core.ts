@@ -59,6 +59,8 @@ export interface InstallUpdater {
   on(event: string, listener: (...args: never[]) => void): unknown;
   checkForUpdates(): Promise<unknown>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
+  /** Runs the downloaded installer now, without quitting the app. */
+  install(isSilent?: boolean, isForceRunAfter?: boolean): boolean;
 }
 
 export interface UpdaterDeps {
@@ -66,6 +68,8 @@ export interface UpdaterDeps {
   currentVersion: string;
   /** `install` mode: electron-updater's autoUpdater (loaded lazily, on the first check). */
   loadInstaller: () => Promise<InstallUpdater>;
+  /** `install` mode: throws unless the downloaded installer carries our signature (#7473). */
+  verifyDownload: (update: { version: string; file: string }) => Promise<void>;
   /** `notify` mode: the latest published version. */
   fetchLatestVersion: () => Promise<string>;
   /** Push a status change to the renderer. */
@@ -89,12 +93,11 @@ export class Updater {
 
   /**
    * "Install updates automatically" (#4681). In `install` mode a downloaded update then installs
-   * when the app quits (electron-updater reads `autoInstallOnAppQuit` at quit time, so a change
-   * applies at once). Nothing restarts the app. Other modes can't install, so it stays off there.
+   * when the app quits (`installOnQuit` reads it then, so a change applies at once). Nothing
+   * restarts the app. Other modes can't install, so it stays off there.
    */
   setAutoInstall(on: boolean): void {
     this.autoInstall = on && this.deps.mode === 'install';
-    if (this.installer) this.installer.autoInstallOnAppQuit = this.autoInstall;
     if (this.status.state === 'downloaded') {
       this.setStatus({ ...this.status, autoInstall: this.autoInstall });
     }
@@ -128,6 +131,19 @@ export class Updater {
     this.deps.log(`[updater] restarting to install v${this.status.version}`);
     // Silent installer run, then relaunch the app.
     this.installer.quitAndInstall(true, true);
+  }
+
+  /**
+   * The app is quitting: run a downloaded and verified update if the setting is on. Our own step
+   * instead of electron-updater's `autoInstallOnAppQuit`, which knows nothing of our signature and
+   * only works when it was already on as the download finished.
+   */
+  installOnQuit(exitCode: number): void {
+    if (exitCode !== 0 || !this.autoInstall) return;
+    if (this.status.state !== 'downloaded' || !this.installer) return;
+    this.deps.log(`[updater] installing v${this.status.version} on quit`);
+    // Does nothing if "Restart to update" already started the installer.
+    this.installer.install(true, false);
   }
 
   private setStatus(status: UpdateStatus): void {
@@ -172,20 +188,26 @@ export class Updater {
     const installer = await this.deps.loadInstaller();
     const { mode } = this.deps;
     installer.autoDownload = true;
-    // Without "Install updates automatically", nothing installs until "Restart to update".
-    installer.autoInstallOnAppQuit = this.autoInstall;
+    // Never by itself: only install() and installOnQuit() run an installer, after the signature check.
+    installer.autoInstallOnAppQuit = false;
     installer.on('update-available', (info: { version: string }) =>
       this.setStatus({ state: 'available', mode, version: info.version }),
     );
     installer.on('update-not-available', () => this.setStatus({ state: 'up-to-date', mode }));
-    installer.on('update-downloaded', (info: { version: string }) =>
-      this.setStatus({
-        state: 'downloaded',
-        mode,
-        version: info.version,
-        autoInstall: this.autoInstall,
-      }),
-    );
+    installer.on('update-downloaded', (info: { version: string; downloadedFile: string }) => {
+      // `downloaded` is what makes an update installable, so it's only set after the check. A
+      // failure is tried again on the next check (electron-updater keeps the file).
+      this.deps.verifyDownload({ version: info.version, file: info.downloadedFile }).then(
+        () =>
+          this.setStatus({
+            state: 'downloaded',
+            mode,
+            version: info.version,
+            autoInstall: this.autoInstall,
+          }),
+        (err: unknown) => this.fail(err),
+      );
+    });
     installer.on('error', (err: unknown) => this.fail(err));
     this.installer = installer;
     return installer;

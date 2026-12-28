@@ -1,10 +1,12 @@
 #!/bin/bash
-# The macOS half of a release, built on a Mac: release.yml only builds Windows, because GitHub's
-# macOS runners were never free (Dec 24).
+# The Mac's part of a release: the macOS build (GitHub's macOS runners were never free, Dec 24) and
+# the signature on the Windows installer (#7473, scripts/sign-update.mjs). release.yml builds Windows
+# and leaves a draft release, which nobody sees until `upload` has added both.
 #
 #   scripts/release-mac.sh build    on the release commit, BEFORE pushing the tag: builds both
 #                                   .dmg files and runs the checks CI used to run
-#   scripts/release-mac.sh upload   after the Release workflow has published: attaches them
+#   scripts/release-mac.sh upload   after the Release workflow is done: checks and signs the Windows
+#                                   installer, attaches everything and publishes the release
 #
 # Build first: a build that fails here then stops the release before anyone sees it.
 set -euo pipefail
@@ -35,6 +37,7 @@ clean_tree() {
 case "${1:-}" in
   build)
     clean_tree
+    node scripts/sign-update.mjs check
     rm -f "$stamp"
     pnpm install --frozen-lockfile
     pnpm build
@@ -67,8 +70,21 @@ case "${1:-}" in
     [ "$(cat "$stamp" 2>/dev/null)" = "$version $commit" ] || { echo "dist-release isn't a checked build of $commit: run 'build' first." >&2; exit 1; }
     tagged=$(gh api "repos/$repo/commits/$tag" --jq .sha)
     [ "$tagged" = "$commit" ] || { echo "$tag is $tagged, this build is $commit." >&2; exit 1; }
+    exe="Nexus-Setup-$version.exe"
+    win=$(mktemp -d)
+    gh release download "$tag" -R "$repo" -D "$win" -p "$exe" -p latest.yml
+    echo "== Built by our release workflow, from this commit?"
+    # Whoever can change a release's files can't make this proof, so a swapped installer stops here
+    # instead of getting our signature.
+    for file in "$exe" latest.yml; do
+      gh attestation verify "$win/$file" -R "$repo" \
+        --signer-workflow "$repo/.github/workflows/release.yml" \
+        --source-digest "$commit" --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+    done
+    node scripts/sign-update.mjs sign "$win/$exe" "$version" "$win/$exe.sig"
     # Fails when a file is already there: a published asset is never replaced silently.
-    gh release upload "$tag" "${files[@]}" -R "$repo"
+    gh release upload "$tag" "${files[@]}" "$win/$exe.sig" -R "$repo"
+    gh release edit "$tag" -R "$repo" --draft=false --latest
     gh release view "$tag" -R "$repo" --json assets --jq '.assets[].name'
     ;;
   *)

@@ -23,6 +23,7 @@ import {
   scheduleUpdateChecks,
   type InstallUpdater,
 } from './core';
+import { verifyDownloadedUpdate } from './signature';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -55,6 +56,7 @@ export const updater = new Updater({
     };
     return autoUpdater as unknown as InstallUpdater;
   },
+  verifyDownload: (update) => verifyDownloadedUpdate(update, `Nexus/${app.getVersion()}`),
   fetchLatestVersion: () =>
     fetchLatestReleaseVersion(
       testFeedUrl ?? LATEST_RELEASE_API_URL,
@@ -80,6 +82,7 @@ export function startUpdateChecks(): void {
   onAppSettingChanged((key, value) => {
     if (key === UPDATE_AUTO_INSTALL_SETTING) updater.setAutoInstall(value === true);
   });
+  if (updater.mode === 'install') app.once('quit', (_event, exitCode) => updater.installOnQuit(exitCode));
   scheduleUpdateChecks({
     updater,
     isEnabled: async () => (await readAppSettings())[UPDATE_CHECK_SETTING] !== false,
