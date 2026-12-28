@@ -29,8 +29,9 @@ beforeAll(async () => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const signed = (pair = ours, version = '0.8.0') =>
-  sign(null, updateMessage(version, hash), pair.privateKey).toString('base64');
+const NAME = 'Nexus-Setup-0.8.0.exe';
+const signed = (pair = ours, version = '0.8.0', name = NAME) =>
+  sign(null, updateMessage({ version, name, sha512: hash }), pair.privateKey).toString('base64');
 const respond = (body: string, status = 200) =>
   vi.fn(async () => new Response(body, { status })) as unknown as typeof fetch;
 
@@ -68,6 +69,9 @@ describe('verifyDownloadedUpdate', () => {
   it('refuses an old installer offered as a newer version', async () => {
     await expect(check(signed(ours, '0.8.0'), { version: '0.9.0' })).rejects.toThrow(/not signed by/);
   });
+  it('refuses a signature that was made for a macOS file', async () => {
+    await expect(check(signed(ours, '0.8.0', 'Nexus-0.8.0-arm64.dmg'))).rejects.toThrow(/not signed by/);
+  });
   it('refuses a missing, empty or damaged signature', async () => {
     await expect(check('Not Found', { status: 404 })).rejects.toThrow(/HTTP 404/);
     await expect(check('')).rejects.toThrow(/not signed by/);
@@ -77,7 +81,7 @@ describe('verifyDownloadedUpdate', () => {
     await expect(check(signed(), { version: '0.8.0/../../x' })).rejects.toThrow(/version/);
   });
   it('fails closed without a usable key', () => {
-    expect(() => isValidUpdateSignature('0.8.0', hash, signed(), '')).toThrow();
+    expect(() => isValidUpdateSignature({ version: '0.8.0', name: NAME, sha512: hash }, signed(), '')).toThrow();
   });
 });
 
@@ -103,6 +107,14 @@ describe('scripts/sign-update.mjs', () => {
   it('makes a signature the app accepts', async () => {
     const signature = await signUpdate(config, { file, version: '0.8.0' }, infisical(), OUR_KEY);
     await verifyDownloadedUpdate({ version: '0.8.0', file }, 'ua', respond(signature), OUR_KEY);
+  });
+  it('signs a .dmg under its own name', async () => {
+    const dmg = join(dir, 'Nexus-0.8.0-arm64.dmg');
+    writeFileSync(dmg, 'a disk image');
+    const signature = await signUpdate(config, { file: dmg, version: '0.8.0' }, infisical(), OUR_KEY);
+    const sha512 = await sha512File(dmg);
+    expect(isValidUpdateSignature({ version: '0.8.0', name: 'Nexus-0.8.0-arm64.dmg', sha512 }, signature, OUR_KEY)).toBe(true);
+    expect(isValidUpdateSignature({ version: '0.8.0', name: NAME, sha512 }, signature, OUR_KEY)).toBe(false);
   });
   it("stops when Infisical's key isn't the one in the app", async () => {
     await expect(signUpdate(config, { file, version: '0.8.0' }, infisical(theirs), OUR_KEY)).rejects.toThrow(

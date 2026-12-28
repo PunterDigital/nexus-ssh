@@ -1,8 +1,8 @@
-// Signs the Windows installer of a release with the key in Infisical KMS (#7473).
+// Signs the files of a release (Windows installer, macOS .dmg files) with the key in Infisical KMS (#7473).
 //
 //   node scripts/sign-update.mjs public-key                 print the public key for signature.ts
 //   node scripts/sign-update.mjs check                      can this Mac sign, and with the app's key?
-//   node scripts/sign-update.mjs sign <exe> <version> <out> write the signature file
+//   node scripts/sign-update.mjs sign <version> <file>...   write <file>.sig next to each file
 //
 // The private key never leaves Infisical. This Mac holds a machine identity that may use the key,
 // not read it: four items in the login keychain, service "nexus-update-signing", accounts
@@ -75,31 +75,37 @@ export async function fetchPublicKey(config, fetchImpl = fetch) {
 
 /** The signature as Base64, already checked against the public key the app ships with. */
 export async function signUpdate(config, { file, version }, fetchImpl = fetch, publicKey = UPDATE_PUBLIC_KEY) {
-  const sha512 = await sha512File(file);
+  const releaseFile = { version, name: basename(file), sha512: await sha512File(file) };
   const token = await login(config, fetchImpl);
   const { signature } = await request(config, 'sign', `${keyPath(config)}/sign`, {
     token,
-    body: { data: updateMessage(version, sha512).toString('base64'), signingAlgorithm: 'ED25519' },
+    body: { data: updateMessage(releaseFile).toString('base64'), signingAlgorithm: 'ED25519' },
   }, fetchImpl);
-  if (!isValidUpdateSignature(version, sha512, signature, publicKey)) {
+  if (!isValidUpdateSignature(releaseFile, signature, publicKey)) {
     throw new Error("The signature doesn't match the app's public key: installed apps would refuse this update");
   }
   return signature;
 }
 
-async function main([command, file, version, out]) {
+async function main([command, version, ...paths]) {
   if (command === 'public-key') {
     console.log(await fetchPublicKey(keychainConfig()));
   } else if (command === 'check') {
     // Signs this script as version 0.0.0, which no app would take as an update.
     await signUpdate(keychainConfig(), { file: process.argv[1], version: '0.0.0' });
     console.log('Infisical can sign, and the key is the one in the app.');
-  } else if (command === 'sign' && file && version && out) {
-    if (basename(file) !== `Nexus-Setup-${version}.exe`) throw new Error(`${file} isn't version ${version}`);
-    writeFileSync(out, `${await signUpdate(keychainConfig(), { file, version })}\n`);
-    console.log(`Signed ${basename(file)} -> ${out}`);
+  } else if (command === 'sign' && version && paths.length > 0) {
+    const names = [`Nexus-Setup-${version}.exe`, `Nexus-${version}-arm64.dmg`, `Nexus-${version}-x64.dmg`];
+    for (const file of paths) {
+      if (!names.includes(basename(file))) throw new Error(`${file} isn't a file of version ${version}`);
+    }
+    const config = keychainConfig();
+    for (const file of paths) {
+      writeFileSync(`${file}.sig`, `${await signUpdate(config, { file, version })}\n`);
+      console.log(`Signed ${basename(file)}`);
+    }
   } else {
-    throw new Error('Usage: node scripts/sign-update.mjs public-key | check | sign <exe> <version> <out>');
+    throw new Error('Usage: node scripts/sign-update.mjs public-key | check | sign <version> <file>...');
   }
 }
 

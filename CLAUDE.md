@@ -125,7 +125,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   and the file's hash. The private key is in Infisical KMS, never on GitHub and never on the Mac.
   Release: merge the bump, `scripts/release-mac.sh build` (first checks that Infisical can sign), push
   the tag, wait for the Release workflow (it leaves a **draft**), `scripts/release-mac.sh upload`. That
-  last step checks GitHub's build proof (`gh attestation verify`), signs, attaches 6 files and publishes.
+  last step checks GitHub's build proof (`gh attestation verify`), signs the installer and
+  both `.dmg` files, attaches 8 files (11 in all) and publishes. The Mac app never downloads an update
+  itself, so nothing checks the `.dmg.sig` files yet; they don't replace Apple's Developer ID either.
   A release published without the signature can't be installed by the app. Changing or rotating the
   key locks out every installed app until a manual download: ship the new public key first, signed with the old key.
 - **Design system (#2364): new UI MUST use it.** Read `docs/design-system.md` before building UI.
