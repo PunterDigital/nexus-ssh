@@ -67,6 +67,7 @@ class FakeInstaller extends EventEmitter implements InstallUpdater {
   autoDownload = false;
   autoInstallOnAppQuit = true;
   quitAndInstall = vi.fn();
+  install = vi.fn(() => true);
   next: 'update' | 'none' | 'error' = 'update';
   checks = 0;
   async checkForUpdates(): Promise<unknown> {
@@ -81,7 +82,7 @@ class FakeInstaller extends EventEmitter implements InstallUpdater {
     }
     this.emit('update-available', { version: '0.2.0' });
     // electron-updater keeps downloading after checkForUpdates() resolves
-    setTimeout(() => this.emit('update-downloaded', { version: '0.2.0' }), 0);
+    setTimeout(() => this.emit('update-downloaded', { version: '0.2.0', downloadedFile: '/cache/setup.exe' }), 0);
     return null;
   }
 }
@@ -94,6 +95,7 @@ function makeUpdater(overrides: Partial<UpdaterDeps> = {}) {
     mode: 'install',
     currentVersion: '0.1.4',
     loadInstaller: vi.fn(async () => installer),
+    verifyDownload: vi.fn(async () => {}),
     fetchLatestVersion: vi.fn(async () => '0.2.0'),
     send: (s) => sent.push(s),
     log: (m) => logs.push(m),
@@ -126,10 +128,16 @@ describe('Updater: install mode (Windows)', () => {
     const { updater, installer } = makeUpdater();
     updater.setAutoInstall(true); // set before electron-updater is loaded
     await updater.check();
-    expect(installer.autoInstallOnAppQuit).toBe(true);
+    updater.installOnQuit(0); // quit while it's still downloading
+    expect(installer.install).not.toHaveBeenCalled();
     await tick();
     expect(updater.getStatus()).toMatchObject({ state: 'downloaded', autoInstall: true });
     expect(installer.quitAndInstall).not.toHaveBeenCalled();
+    updater.installOnQuit(1); // a crash isn't a quit
+    expect(installer.install).not.toHaveBeenCalled();
+    updater.installOnQuit(0);
+    expect(installer.install).toHaveBeenCalledWith(true, false);
+    expect(installer.autoInstallOnAppQuit).toBe(false); // electron-updater never does it by itself
   });
 
   it('follows the setting after the update has downloaded', async () => {
@@ -137,11 +145,36 @@ describe('Updater: install mode (Windows)', () => {
     await updater.check();
     await tick();
     updater.setAutoInstall(true);
-    expect(installer.autoInstallOnAppQuit).toBe(true);
     expect(sent.at(-1)).toMatchObject({ state: 'downloaded', autoInstall: true });
     updater.setAutoInstall(false);
-    expect(installer.autoInstallOnAppQuit).toBe(false);
     expect(updater.getStatus()).toMatchObject({ autoInstall: false });
+    updater.installOnQuit(0);
+    expect(installer.install).not.toHaveBeenCalled();
+    updater.setAutoInstall(true);
+    updater.installOnQuit(0);
+    expect(installer.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('never installs an update that fails the signature check (#7473)', async () => {
+    const verifyDownload = vi.fn(async () => {
+      throw new Error('not signed');
+    });
+    const { updater, installer, sent } = makeUpdater({ verifyDownload });
+    updater.setAutoInstall(true);
+    await updater.check();
+    await tick();
+    expect(verifyDownload).toHaveBeenCalledWith({ version: '0.2.0', file: '/cache/setup.exe' });
+    expect(updater.getStatus()).toMatchObject({ state: 'error', message: 'not signed' });
+    expect(sent.map((s) => s.state)).not.toContain('downloaded');
+    expect(() => updater.install()).toThrow(/No update/);
+    updater.installOnQuit(0);
+    expect(installer.quitAndInstall).not.toHaveBeenCalled();
+    expect(installer.install).not.toHaveBeenCalled();
+    // The next check tries again, for example when only the signature's download failed.
+    verifyDownload.mockImplementation(async () => {});
+    await updater.check();
+    await tick();
+    expect(updater.getStatus().state).toBe('downloaded');
   });
 
   it('restarts into the update only when asked, silently and relaunching', async () => {
