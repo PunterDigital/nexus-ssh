@@ -11,7 +11,7 @@ import {
   verifyDownloadedUpdate,
 } from '../../src/main/updater/signature';
 // @ts-expect-error -- a plain .mjs script without types
-import { fetchPublicKey, signUpdate } from '../../scripts/sign-update.mjs';
+import { fetchPublicKey, githubConfig, signUpdate } from '../../scripts/sign-update.mjs';
 
 const ours = generateKeyPairSync('ed25519');
 const theirs = generateKeyPairSync('ed25519');
@@ -120,6 +120,31 @@ describe('scripts/sign-update.mjs', () => {
     await expect(signUpdate(config, { file, version: '0.8.0' }, infisical(theirs), OUR_KEY)).rejects.toThrow(
       /doesn't match/,
     );
+  });
+  it("signs from GitHub with the job's identity token, made for Infisical only", async () => {
+    const env = {
+      INFISICAL_URL: 'https://kms.example',
+      INFISICAL_KEY_ID: 'key-1',
+      INFISICAL_IDENTITY_ID: 'identity-1',
+      ACTIONS_ID_TOKEN_REQUEST_URL: 'https://github.example/token?api-version=2',
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'job',
+    };
+    const kms = infisical();
+    const fetchImpl = vi.fn(async (input: URL, init: RequestInit) => {
+      if (input.host === 'github.example') {
+        expect(input.search).toBe('?api-version=2&audience=nexus-update-signing');
+        expect(new Headers(init.headers).get('authorization')).toBe('Bearer job');
+        return Response.json({ value: 'github-jwt' });
+      }
+      if (input.pathname === '/api/v1/auth/oidc-auth/login') {
+        expect(JSON.parse(init.body as string)).toEqual({ identityId: 'identity-1', jwt: 'github-jwt' });
+        return Response.json({ accessToken: 'token' });
+      }
+      return kms(input, init);
+    });
+    const signature = await signUpdate(githubConfig(env), { file, version: '0.8.0' }, fetchImpl, OUR_KEY);
+    await verifyDownloadedUpdate({ version: '0.8.0', file }, 'ua', respond(signature), OUR_KEY);
+    expect(() => githubConfig({ ...env, INFISICAL_IDENTITY_ID: '' })).toThrow(/identityId/);
   });
   it('reads the public key', async () => {
     expect(await fetchPublicKey(config, infisical())).toBe(OUR_KEY);
