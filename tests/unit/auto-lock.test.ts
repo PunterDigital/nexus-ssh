@@ -29,6 +29,28 @@ const { vaultEngine } = await import('../../src/main/vault');
 const { sshManager } = await import('../../src/main/ssh');
 const { sftpManager } = await import('../../src/main/sftp');
 
+describe('a page that goes away takes the open vault with it (#7438)', () => {
+  const listeners = new Map<string, (details?: unknown) => void>();
+  securityManager.lockWithPage({
+    on: (event: string, listener: () => void) => listeners.set(event, listener),
+  } as never);
+  beforeEach(() => vi.clearAllMocks());
+
+  it('locks when the page loads again, its process ends or the window closes', () => {
+    listeners.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: false });
+    listeners.get('render-process-gone')!();
+    listeners.get('destroyed')!();
+    expect(vaultEngine.requestLock).toHaveBeenCalledTimes(3);
+    expect(sshManager.destroyAll).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores a new hash and anything inside a frame', () => {
+    listeners.get('did-start-navigation')!({ isMainFrame: true, isSameDocument: true });
+    listeners.get('did-start-navigation')!({ isMainFrame: false, isSameDocument: false });
+    expect(vaultEngine.requestLock).not.toHaveBeenCalled();
+  });
+});
+
 describe('shouldIdleLock', () => {
   it('locks once idle time reaches the timeout', () => {
     expect(shouldIdleLock(899, 15)).toBe(false);

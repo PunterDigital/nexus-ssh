@@ -1,11 +1,13 @@
 import {
   app,
   BrowserWindow,
+  Menu,
   session,
 } from 'electron';
 import http from 'http';
 import { promises as fsp, createReadStream } from 'fs';
 import path from 'path';
+import { appMenuTemplate } from './app-menu';
 import { registerAllHandlers } from './ipc/index';
 import { initSodium, warmKdfWorker } from './kdf';
 import { vaultEngine } from './vault/index';
@@ -152,10 +154,13 @@ function createWindow(): void {
       webSecurity: true,
       allowRunningInsecureContent: false,
       experimentalFeatures: false,
+      // Only a development build has the developer tools (#7438).
+      devTools: !app.isPackaged,
     },
   });
 
   registerWindow(mainWindow);
+  securityManager.lockWithPage(mainWindow.webContents);
 
   // Set Content-Security-Policy headers
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -235,6 +240,12 @@ app.whenReady().then(async () => {
   // Register IPC handlers (must happen before windows send invoke calls)
   setupIPC();
   sessionGuard.init();
+
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      appMenuTemplate({ platform: process.platform, packaged: app.isPackaged }),
+    ),
+  );
 
   // Create the main window
   createWindow();

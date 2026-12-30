@@ -4,7 +4,7 @@
 // and coordinates vault locking with the renderer.
 // ============================================================
 
-import { BrowserWindow, clipboard, powerMonitor } from 'electron';
+import { BrowserWindow, clipboard, powerMonitor, type WebContents } from 'electron';
 import { vaultEngine } from '../vault';
 import { sessionGuard } from './session-guard';
 import {
@@ -34,6 +34,9 @@ class SecurityManager {
   private autoLockTimeout: number = DEFAULT_AUTO_LOCK_TIMEOUT; // minutes
   private clipboardClearTimeout: number = DEFAULT_CLIPBOARD_CLEAR_TIMEOUT; // seconds
   private lastClipboardText: string | null = null;
+  /** Clears that are still running (the clipboard calls are async). */
+  private clearing = 0;
+  private clearDone: Promise<void> = Promise.resolve();
 
   // ---------------------------------------------------------------------------
   // Initialise all security monitoring
@@ -116,8 +119,25 @@ class SecurityManager {
 
     // 3. Every window drops the vault's data and shows the lock screen
     for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) win.webContents.send(IPC.SECURITY_VAULT_LOCKED);
+      try {
+        if (!win.isDestroyed()) win.webContents.send(IPC.SECURITY_VAULT_LOCKED);
+      } catch {
+        // This window is just being closed: its page is already gone
+      }
     }
+  }
+
+  /**
+   * A new page always starts on the lock screen, so the vault behind it must be locked too
+   * (#7438): when the page loads again, when its process ends, and when the window is closed
+   * (on macOS the app keeps running without one).
+   */
+  lockWithPage(contents: WebContents): void {
+    contents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) this.lockVault();
+    });
+    contents.on('render-process-gone', () => this.lockVault());
+    contents.on('destroyed', () => this.lockVault());
   }
 
   // ---------------------------------------------------------------------------
@@ -161,9 +181,9 @@ class SecurityManager {
     }, this.clipboardClearTimeout * 1000);
   }
 
-  /** A secret we copied is still waiting to be cleared (auto-clear on, timer running). */
+  /** A secret we copied is still waiting to be cleared, or is being cleared right now. */
   hasCopiedSecret(): boolean {
-    return this.lastClipboardText !== null;
+    return this.lastClipboardText !== null || this.clearing > 0;
   }
 
   /**
@@ -175,12 +195,18 @@ class SecurityManager {
     const expected = this.lastClipboardText;
     this.clearClipboardTimer();
     this.lastClipboardText = null;
-    if (expected === null) return;
-    try {
-      if ((await clipboard.readText()) === expected) await clipboard.writeText('');
-    } catch {
-      // Best-effort, as for the timed clear
-    }
+    if (expected === null) return this.clearDone;
+    this.clearing++;
+    this.clearDone = (async () => {
+      try {
+        if ((await clipboard.readText()) === expected) await clipboard.writeText('');
+      } catch {
+        // Best-effort, as for the timed clear
+      } finally {
+        this.clearing--;
+      }
+    })();
+    return this.clearDone;
   }
 
   clearClipboardTimer(): void {
