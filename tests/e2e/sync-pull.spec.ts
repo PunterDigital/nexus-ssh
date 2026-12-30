@@ -211,3 +211,40 @@ test('a new FTP backend starts on FTPS; plain FTP shows a warning', async () => 
   await expect(ftps).toHaveAttribute('aria-checked', 'false');
   await expect(warning).toBeVisible();
 });
+
+test('an FTP connection saved without a choice pauses sync and says so until one is made', async () => {
+  const page = await app!.firstWindow();
+  await openHosts(page);
+  // As an older version saved it: no ftpTls. Nothing listens on port 1.
+  await page.evaluate(() =>
+    window.nexus.sync.configure({
+      backendType: 'ftp',
+      backendConfig: { type: 'ftp', host: '127.0.0.1', port: 1, username: 'u', password: 'p-7492' },
+      syncInterval: 0,
+      syncOnLock: false,
+      syncOnLaunch: false,
+    })
+  );
+  // The bar is read again on a view change.
+  const main = page.getByRole('navigation', { name: 'Main' });
+  await main.getByRole('button', { name: 'Keychain', exact: true }).click();
+  const notice = page.getByRole('region', { name: 'Vault sync is paused' });
+  await expect(notice).toContainText('Turn on FTPS, or confirm plain FTP');
+  await notice.getByRole('button', { name: 'Open sync settings' }).click();
+  await expect(page.getByRole('combobox', { name: 'Backend' })).toHaveValue('ftp');
+
+  const push = page.getByRole('button', { name: 'Push', exact: true });
+  await push.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Sync is paused' })).toBeVisible();
+
+  // Plain FTP needs a second yes.
+  await page.getByRole('button', { name: 'Use plain FTP' }).click();
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Use this connection?' });
+  await expect(confirm).toContainText('Encryption will be off');
+  await confirm.getByRole('button', { name: 'Use this connection' }).click();
+  await expect(push).toBeEnabled();
+  await main.getByRole('button', { name: 'Keychain', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Backend' })).toHaveCount(0);
+  await expect(notice).toHaveCount(0);
+});

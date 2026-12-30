@@ -4,6 +4,7 @@
 
 import { Client as FTPClient } from 'basic-ftp';
 import type { SyncBackend, BackendConfig, FileMetadata } from '../types';
+import { syncSafetyProblem } from '../../../shared/sync-safety';
 import { joinRemote, locateRemote, normaliseRemoteDir, remoteDirChain } from './remote-dir';
 
 export class FTPSyncBackend implements SyncBackend {
@@ -20,6 +21,9 @@ export class FTPSyncBackend implements SyncBackend {
     if (this.connected) {
       await this.disconnect();
     }
+
+    const problem = syncSafetyProblem(config);
+    if (problem) throw new Error(problem);
 
     const client = new FTPClient();
     client.ftp.verbose = false;
