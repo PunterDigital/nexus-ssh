@@ -24,6 +24,14 @@ export interface DownloadConflict {
 }
 export type SortDirection = 'asc' | 'desc';
 
+/** Rows being dragged from one pane to the other (#7466). */
+export interface PaneDrag {
+  /** Random; the only thing about the drag that goes into its drag data. */
+  id: string;
+  side: 'local' | 'remote';
+  paths: string[];
+}
+
 export interface SFTPState {
   // Active session for SFTP
   activeSessionId: string | null;
@@ -55,6 +63,9 @@ export interface SFTPState {
 
   // A download whose local name is taken, waiting for Overwrite / Keep both / Skip
   downloadConflict: DownloadConflict | null;
+
+  // The drag between the panes that is under way, if any
+  paneDrag: PaneDrag | null;
 }
 
 export interface SFTPActions {
@@ -95,6 +106,13 @@ export interface SFTPActions {
   setSelectedLocalFiles: (filenames: string[]) => void;
   setSelectedRemoteFiles: (filenames: string[]) => void;
 
+  // Drag between the panes
+  /** Remember the dragged rows; returns the id for the drag data. */
+  startPaneDrag: (side: PaneDrag['side'], paths: string[]) => string;
+  /** End the drag and return its paths: none unless `id` and `side` are those of the current drag. */
+  takePaneDrag: (side: PaneDrag['side'], id: string) => string[];
+  endPaneDrag: () => void;
+
   // Upload/Download
   uploadFiles: (localPaths: string[], remotePath: string) => Promise<void>;
   /** Download into the local folder `localDir`; main builds and checks each file name. */
@@ -127,6 +145,7 @@ const initialState: SFTPState = {
   selectedRemoteFiles: [],
   error: null,
   downloadConflict: null,
+  paneDrag: null,
 };
 
 /** Resolves the question shown for `downloadConflict` (one at a time). */
@@ -339,6 +358,23 @@ export const useSFTPStore = create<SFTPState & SFTPActions>()((set, get) => ({
 
   setSelectedLocalFiles: (filenames) => set({ selectedLocalFiles: filenames }),
   setSelectedRemoteFiles: (filenames) => set({ selectedRemoteFiles: filenames }),
+
+  // ── Drag between the panes ─────────────────────────────────
+
+  startPaneDrag: (side, paths) => {
+    const id = crypto.randomUUID();
+    set({ paneDrag: { id, side, paths } });
+    return id;
+  },
+
+  takePaneDrag: (side, id) => {
+    const drag = get().paneDrag;
+    if (!drag || drag.side !== side || drag.id !== id) return [];
+    set({ paneDrag: null });
+    return drag.paths;
+  },
+
+  endPaneDrag: () => set({ paneDrag: null }),
 
   // ── Upload/Download ────────────────────────────────────────
 

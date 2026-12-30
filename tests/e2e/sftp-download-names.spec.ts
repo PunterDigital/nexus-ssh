@@ -186,4 +186,36 @@ test('SFTP downloads refuse unsafe names and ask before replacing a file', async
     page.getByRole('alert').filter({ hasText: 'change the direction' })
   ).toBeVisible();
   expect(readdirSync(localDir).sort()).toEqual(['report (1).txt', REPORT]);
+
+  // 6. Dropping rows on the other pane uploads them; paths in drag data that no row of this app
+  // put there do nothing (#7466).
+  writeFileSync(path.join(localDir, 'kept.txt'), 'kept');
+  writeFileSync(path.join(localDir, 'dragged.txt'), 'dragged');
+  const localPane = page.getByRole('region', { name: 'Local files' });
+  await localPane.getByRole('button', { name: 'Refresh' }).click();
+  await expect(
+    localPane.getByRole('option', { name: 'dragged.txt', exact: true })
+  ).toBeVisible();
+  await page.evaluate((keptPath) => {
+    const type = 'application/x-nexus-sftp-local';
+    const remote = document.querySelector('section[aria-label="Remote files"]')!;
+    const row = document.querySelector('[role="option"][aria-label="dragged.txt"]')!;
+    const fire = (el: Element, name: string, dataTransfer: DataTransfer) =>
+      el.dispatchEvent(new DragEvent(name, { dataTransfer, bubbles: true, cancelable: true }));
+
+    const foreign = new DataTransfer();
+    foreign.setData(type, JSON.stringify([keptPath]));
+    fire(remote, 'drop', foreign);
+
+    const own = new DataTransfer();
+    fire(row, 'dragstart', own);
+    fire(remote, 'drop', foreign); // also not while one of our own rows is being dragged
+    fire(remote, 'drop', own);
+    fire(row, 'dragend', own);
+  }, path.join(localDir, 'kept.txt'));
+  const uploaded = path.join(remoteDir, 'dragged.txt');
+  await expect
+    .poll(() => existsSync(uploaded) && readFileSync(uploaded, 'utf8'))
+    .toBe('dragged');
+  expect(readdirSync(remoteDir).sort()).toEqual(['dragged.txt', REPORT]);
 });

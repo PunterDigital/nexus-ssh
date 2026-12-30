@@ -166,7 +166,11 @@ function isTopLevel(path: string, side: Side): boolean {
   return parentPath(path, side) === path;
 }
 
-/** Drag payload type: which pane the rows came from (types are readable during dragover). */
+/**
+ * Drag payload type: which pane the rows came from (types are readable during dragover). The
+ * payload is only the drag's id; the paths stay in the store, because any program can put data of
+ * this type in a drag (#7466).
+ */
 const dragType = (side: Side) => `application/x-nexus-sftp-${side}`;
 
 // Column widths, shared by the header and the rows. Optional columns appear as the pane widens.
@@ -878,7 +882,9 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
 
   const otherSide: Side = isRemote ? 'local' : 'remote';
   const accepts = (dt: DataTransfer) =>
-    dt.types.includes(dragType(otherSide)) || (isRemote && dt.types.includes('Files'));
+    (dt.types.includes(dragType(otherSide)) &&
+      useSFTPStore.getState().paneDrag?.side === otherSide) ||
+    (isRemote && dt.types.includes('Files'));
 
   const handleDragStart = (e: React.DragEvent, entry: SFTPEntry) => {
     const rows = selectedSet.has(entry.filename)
@@ -891,8 +897,10 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
       e.preventDefault();
       return;
     }
-    e.dataTransfer.setData('text/plain', paths.join('\n'));
-    e.dataTransfer.setData(dragType(side), JSON.stringify(paths));
+    e.dataTransfer.setData(
+      dragType(side),
+      useSFTPStore.getState().startPaneDrag(side, paths)
+    );
     e.dataTransfer.effectAllowed = 'copy';
   };
 
@@ -924,12 +932,9 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
       return;
     }
 
-    let paths: string[] = [];
-    try {
-      paths = JSON.parse(e.dataTransfer.getData(dragType(otherSide)) || '[]') as string[];
-    } catch {
-      return;
-    }
+    const paths = useSFTPStore
+      .getState()
+      .takePaneDrag(otherSide, e.dataTransfer.getData(dragType(otherSide)));
     if (paths.length === 0) return;
     if (isRemote) void uploadFiles(paths, path);
     else void downloadFiles(paths, path);
@@ -1119,6 +1124,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
                   onContextMenu={(e) => handleRowContextMenu(entry, index, e)}
                   draggable={!entry.isDirectory && !isRenaming}
                   onDragStart={(e) => handleDragStart(e, entry)}
+                  onDragEnd={() => useSFTPStore.getState().endPaneDrag()}
                   className={cx(
                     'flex h-7 shrink-0 cursor-default items-center gap-2 px-2 text-body-sm text-fg focus-ring-inset',
                     'transition-colors duration-(--duration-fast) ease-standard',
