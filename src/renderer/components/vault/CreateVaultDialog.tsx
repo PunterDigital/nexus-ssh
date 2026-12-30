@@ -5,6 +5,12 @@ import { Icon } from '../common/Icon';
 import { Button, Field, Input, PasswordInput, Textarea, cx } from '../ui';
 import { LockCard, LockLayout, UnlockError } from './LockLayout';
 import { isMacPlatform } from '../../../shared/hardware-key';
+import {
+  calculatePasswordStrength,
+  masterPasswordProblem,
+  type PasswordStrength,
+  type StrengthResult,
+} from '../../../shared/password-strength';
 
 // ============================================================
 // CreateVaultDialog — full-screen vault creation flow (design system: #2366)
@@ -12,44 +18,6 @@ import { isMacPlatform } from '../../../shared/hardware-key';
 
 /** macOS enrols hardware keys touch-only (#6042): Electron there can't ask for a PIN. */
 const IS_MAC = isMacPlatform(typeof navigator === 'undefined' ? undefined : navigator.platform);
-
-type PasswordStrength = 'weak' | 'fair' | 'good' | 'strong';
-
-interface StrengthResult {
-  level: PasswordStrength;
-  score: number; // 0-4
-  label: string;
-}
-
-export function calculatePasswordStrength(password: string): StrengthResult {
-  if (!password) {
-    return { level: 'weak', score: 0, label: 'Weak' };
-  }
-
-  let score = 0;
-
-  // Length contributions
-  if (password.length >= 8) score++;
-  if (password.length >= 12) score++;
-  if (password.length >= 16) score++;
-
-  // Character variety
-  const hasUpper = /[A-Z]/.test(password);
-  const hasLower = /[a-z]/.test(password);
-  const hasNumbers = /[0-9]/.test(password);
-  const hasSymbols = /[^A-Za-z0-9]/.test(password);
-
-  const varietyCount = [hasUpper, hasLower, hasNumbers, hasSymbols].filter(
-    Boolean
-  ).length;
-  score += varietyCount;
-
-  // Map raw score to levels: 0-2=weak, 3=fair, 4-5=good, 6+=strong
-  if (score >= 6) return { level: 'strong', score: 4, label: 'Strong' };
-  if (score >= 4) return { level: 'good', score: 3, label: 'Good' };
-  if (score >= 3) return { level: 'fair', score: 2, label: 'Fair' };
-  return { level: 'weak', score: 1, label: 'Weak' };
-}
 
 // Strength colours are status tokens, so they follow the theme.
 const STRENGTH_TEXT: Record<PasswordStrength, string> = {
@@ -121,12 +89,14 @@ export function CreateVaultDialog({
 
   const strength = useMemo(() => calculatePasswordStrength(password), [password]);
 
+  const passwordProblem = useMemo(() => masterPasswordProblem(password), [password]);
+
   const passwordsMatch = password === confirmPassword && confirmPassword.length > 0;
   const canCreate = useHardwareKey
     ? vaultName.trim().length > 0 && !vaultLoading
     : vaultName.trim().length > 0 &&
       passwordsMatch &&
-      strength.score >= 2 && // at least "fair"
+      passwordProblem === null &&
       !vaultLoading;
 
   const handleCreate = useCallback(async () => {
@@ -162,7 +132,6 @@ export function CreateVaultDialog({
   ]);
 
   const displayError = localError || vaultError;
-  const tooWeak = password.length > 0 && strength.score < 2;
 
   return (
     <LockLayout>
@@ -242,8 +211,8 @@ export function CreateVaultDialog({
                 label="Master password"
                 required
                 hint={
-                  tooWeak
-                    ? 'Too weak to use: add length (12+) and mix letters, numbers and symbols.'
+                  password.length > 0 && passwordProblem
+                    ? passwordProblem
                     : 'You need it to open the vault. It cannot be recovered.'
                 }
               >
