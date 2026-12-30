@@ -59,16 +59,8 @@ export function registerSyncHandlers(): void {
       },
     ) => {
       try {
-        // Tell the sync engine about the backend connection details (only if
-        // sufficient config — an empty config is valid during setup).
-        if (payload.backendConfig && payload.backendConfig.type) {
-          try {
-            await syncEngine.configure(payload.backendConfig);
-          } catch {
-            // Ignore connect errors while the user is still editing the form
-          }
-        }
-
+        // Saving never connects (#7499): push and pull connect with the saved settings
+        // themselves, and Test Connection is the user's own choice.
         // Persist the full rich configuration as JSON in backend_config so
         // nothing is lost between sessions.
         const fullConfigJson = JSON.stringify({

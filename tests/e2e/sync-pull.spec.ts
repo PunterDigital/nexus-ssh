@@ -122,6 +122,8 @@ test('a pull refuses garbage and an older copy, and swaps in a genuine one with 
   await openVaultSync(page);
   await page.getByRole('combobox', { name: 'Backend' }).selectOption('filesystem');
   await page.getByRole('textbox', { name: 'Directory path' }).fill(syncDir);
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  await expect(page.getByRole('button', { name: 'Push', exact: true })).toBeEnabled();
   for (const name of ['Sync on vault lock', 'Sync on app launch']) {
     const sw = page.getByRole('switch', { name });
     if ((await sw.getAttribute('aria-checked')) === 'true') await sw.click();
