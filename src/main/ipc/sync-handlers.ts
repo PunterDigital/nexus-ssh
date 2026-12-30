@@ -7,6 +7,7 @@ import { IPC } from '../../shared/constants';
 import { syncEngine } from '../sync/engine';
 import { vaultEngine } from '../vault/index';
 import * as crud from '../vault/crud';
+import { HostKeyChangedError } from '../sync/errors';
 import type { BackendConfig, SyncBackendType } from '../../shared/types';
 
 /** Wrap a handler result in a standardised envelope. */
@@ -58,14 +59,17 @@ export function registerSyncHandlers(): void {
         conflictResolution?: string;
       },
     ) => {
+      let warning: string | null = null;
       try {
         // Tell the sync engine about the backend connection details (only if
         // sufficient config — an empty config is valid during setup).
         if (payload.backendConfig && payload.backendConfig.type) {
           try {
             await syncEngine.configure(payload.backendConfig);
-          } catch {
-            // Ignore connect errors while the user is still editing the form
+          } catch (err: unknown) {
+            // While the form is still being filled in, most connect errors only go to the sync
+            // status. A changed host key is said out loud (#7447).
+            if (err instanceof HostKeyChangedError) warning = err.message;
           }
         }
 
@@ -84,7 +88,7 @@ export function registerSyncHandlers(): void {
           sync_interval: payload.syncInterval ?? 300,
         });
 
-        return ok(null);
+        return ok({ warning });
       } catch (err: unknown) {
         return fail(err instanceof Error ? err.message : String(err));
       }

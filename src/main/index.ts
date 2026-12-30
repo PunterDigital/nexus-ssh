@@ -273,14 +273,18 @@ app.on('activate', () => {
 });
 
 // Cleanup on quit — destroy vault, SSH sessions, SFTP, sync, and security
-let copiedSecretCleared = false;
+let quitPrepared = false;
 app.on('before-quit', async (event) => {
-  // A secret we copied doesn't outlive the app (#5612). The clipboard calls are async, so the
-  // first quit waits for the clear and then quits again.
-  if (!copiedSecretCleared && securityManager.hasCopiedSecret()) {
-    copiedSecretCleared = true;
+  // A secret we copied doesn't outlive the app (#5612), and the sync of a vault that was just
+  // locked gets a few seconds to finish (#7447). Both are async, so the first quit waits for
+  // them and then quits again.
+  if (!quitPrepared && (securityManager.hasCopiedSecret() || syncEngine.hasLockPush())) {
+    quitPrepared = true;
     event.preventDefault();
-    void securityManager.clearCopiedSecretNow().finally(() => app.quit());
+    void Promise.allSettled([
+      securityManager.clearCopiedSecretNow(),
+      syncEngine.lockPushSettled(5_000),
+    ]).finally(() => app.quit());
     return;
   }
   securityManager.destroy();

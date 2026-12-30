@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
+import net from 'node:net';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -23,6 +24,33 @@ beforeAll(() => {
 });
 
 afterAll(() => rmSync(localDir, { recursive: true, force: true }));
+
+describe('a server that accepts the connection and then says nothing (#7447)', () => {
+  it('ends an S3 upload with an error', async () => {
+    const sockets = new Set<net.Socket>();
+    const silent = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.resume();
+    });
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const backend = new S3SyncBackend(300);
+    try {
+      await backend.connect({
+        type: 's3',
+        bucket: 'b',
+        endpoint: `http://127.0.0.1:${(silent.address() as net.AddressInfo).port}`,
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+      });
+      await expect(backend.upload(source, 'vault.db')).rejects.toThrow(/S3 upload failed/);
+    } finally {
+      await backend.disconnect();
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => silent.close(resolve));
+    }
+  });
+});
 
 describe('FTP sync backend', () => {
   let remoteDir: string;

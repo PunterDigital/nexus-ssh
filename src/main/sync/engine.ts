@@ -4,10 +4,11 @@
 
 import * as crypto from 'crypto';
 import * as fs from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import type { BrowserWindow } from 'electron';
 import { IPC, VAULT_SALT_EXTENSION, VAULT_FILE_EXTENSION } from '@shared/constants';
-import type { BackendConfig, SyncBackendType } from '@shared/types';
+import type { BackendConfig, KnownHost, SyncBackendType } from '@shared/types';
 import type { FileMetadata, SyncBackend, SyncStatus } from './types';
 import { SFTPSyncBackend } from './backends/sftp';
 import { FilesystemSyncBackend } from './backends/filesystem';
@@ -16,6 +17,21 @@ import { FilesystemSyncBackend } from './backends/filesystem';
 // for electron-updater. (vitest can't require() our .ts sources, so tests build those two
 // backends directly; SFTP and filesystem stay static: ssh2 loads anyway.)
 import { verifyAndSwap, type SyncVault } from './pull-check';
+import { withTimeLimit } from './time-limit';
+
+/** The whole upload after a lock, connecting included, may take this long (#7447). */
+const LOCK_PUSH_LIMIT_MS = 120_000;
+
+/** A copy of the (encrypted) vault, made before a lock and uploaded after it (#7447). */
+export interface LockPush {
+  config: BackendConfig;
+  /** SSH host keys trusted by the vault: it can't be asked once it is locked. */
+  knownHosts: KnownHost[];
+  /** Temporary folder with the copy; removed after the upload. */
+  dir: string;
+  dbName: string;
+  saltName: string | null;
+}
 
 /**
  * The vault engine as a pull/push needs it. Required lazily: the vault module loads the
@@ -99,6 +115,16 @@ class SyncEngine {
   private lastRemote: FileMetadata | null = null;
   /** A remote .db that detectConflict downloaded and found changed: the next pull uses it. */
   private prefetched: { path: string; hash: string; meta: FileMetadata } | null = null;
+  /** The config the backend was set up with, to tell whether a lock's upload went to it too. */
+  private configKey: string | null = null;
+  /** The last configure() failed, so lastError is its message. */
+  private configureFailed = false;
+  /** The push or pull that is running. */
+  private running: Promise<void> | null = null;
+  /** The upload of a vault that was just locked. Pushes and pulls wait for it. Never rejects. */
+  private lockPush: Promise<void> | null = null;
+  /** How long that upload may take, replaceable in tests. */
+  lockPushLimitMs = LOCK_PUSH_LIMIT_MS;
   /** Remote .db downloads, counted for tests. */
   downloads = 0;
   /** The vault, replaceable in tests. */
@@ -142,8 +168,23 @@ class SyncEngine {
       }
     }
 
-    this.backend = this.createBackend(config.type);
-    await this.backend.connect(config);
+    this.configKey = null;
+    try {
+      this.backend = this.createBackend(config.type);
+      await this.backend.connect(config);
+    } catch (err: unknown) {
+      // Shown in the sync status, so a location that can't be reached isn't a silent one (#7447).
+      this.configureFailed = true;
+      this.status = { ...this.status, lastError: err instanceof Error ? err.message : String(err) };
+      this.emitStatus({ state: 'error' });
+      throw err;
+    }
+    if (this.configureFailed) {
+      this.configureFailed = false;
+      this.status = { ...this.status, lastError: null };
+      this.emitStatus();
+    }
+    this.configKey = JSON.stringify(config);
     this.lastSyncHash = null;
     this.lastRemote = null;
     await this.dropPrefetched();
@@ -180,6 +221,11 @@ class SyncEngine {
    * 4. Update lastSyncHash and status
    */
   async push(vaultPath: string): Promise<void> {
+    await this.lockPush;
+    return this.track(this.pushNow(vaultPath));
+  }
+
+  private async pushNow(vaultPath: string): Promise<void> {
     if (!this.backend) {
       throw new Error('No sync backend configured');
     }
@@ -237,6 +283,11 @@ class SyncEngine {
    * 4. Update lastSyncHash
    */
   async pull(vaultPath: string): Promise<void> {
+    await this.lockPush;
+    return this.track(this.pullNow(vaultPath));
+  }
+
+  private async pullNow(vaultPath: string): Promise<void> {
     if (!this.backend) {
       throw new Error('No sync backend configured');
     }
@@ -320,6 +371,127 @@ class SyncEngine {
     }
   }
 
+  /** Remember the running push or pull, so the upload after a lock can wait for it. */
+  private async track(work: Promise<void>): Promise<void> {
+    this.running = work;
+    try {
+      await work;
+    } finally {
+      if (this.running === work) this.running = null;
+    }
+  }
+
+  // --- Sync on lock (#7447) ---
+  // The Lock button must work at once, also when the sync server hangs. So the vault file is
+  // copied first (it is encrypted, the same file every push uploads), the vault is locked, and
+  // the copy is uploaded in the background.
+
+  /** Copy the open vault for an upload after the lock. Null when a pull is replacing the file. */
+  async prepareLockPush(
+    vaultPath: string,
+    config: BackendConfig,
+    knownHosts: KnownHost[] = []
+  ): Promise<LockPush | null> {
+    if (this.status.syncing && this.status.direction === 'pull') return null;
+
+    await this.vault().bumpGenerationIfOpen(vaultPath);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nexus-sync-'));
+    try {
+      const dbName = path.basename(vaultPath);
+      await fs.copyFile(vaultPath, path.join(dir, dbName));
+      let saltName: string | null = null;
+      if (await fileExists(vaultPath + VAULT_SALT_EXTENSION)) {
+        saltName = dbName + VAULT_SALT_EXTENSION;
+        await fs.copyFile(vaultPath + VAULT_SALT_EXTENSION, path.join(dir, saltName));
+      }
+      return { config, knownHosts, dir, dbName, saltName };
+    } catch (err) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
+  }
+
+  /** Throw away a copy that won't be uploaded. */
+  async discardLockPush(prepared: LockPush): Promise<void> {
+    await fs.rm(prepared.dir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  /** Upload the copy in the background. The outcome goes to the window (reportLockPush). */
+  startLockPush(prepared: LockPush): void {
+    const push = this.runLockPush(prepared, this.lockPush).finally(() => {
+      if (this.lockPush === push) this.lockPush = null;
+    });
+    this.lockPush = push;
+  }
+
+  /** Resolves once no upload after a lock is running, or after `ms`. */
+  async lockPushSettled(ms: number): Promise<void> {
+    if (!this.lockPush) return;
+    await withTimeLimit(this.lockPush, ms, 'still uploading').catch(() => {});
+  }
+
+  hasLockPush(): boolean {
+    return this.lockPush !== null;
+  }
+
+  private async runLockPush(prepared: LockPush, previous: Promise<void> | null): Promise<void> {
+    const { config, knownHosts, dir, dbName, saltName } = prepared;
+    let backend: SyncBackend | null = null;
+    let stopped = false;
+    const step = async <T>(work: () => Promise<T>): Promise<T> => {
+      if (stopped) throw new Error('stopped');
+      return work();
+    };
+
+    await previous;
+    this.setStatusSyncing('push');
+    try {
+      const upload = async (): Promise<void> => {
+        // A push that was already running may still be writing the same remote file.
+        await this.running?.catch(() => {});
+        const own = await step(async () => (backend = this.createBackend(config.type)));
+        await step(() => own.connect(config, { knownHosts }));
+        await step(() => own.upload(path.join(dir, dbName), dbName));
+        if (saltName) await step(() => own.upload(path.join(dir, saltName), saltName));
+
+        const meta = await step(() => own.getRemoteMetadata(dbName).catch(() => null));
+        // The next push needn't send the same file again, if it goes to the same place.
+        if (this.configKey === JSON.stringify(config)) {
+          this.lastSyncHash = await this.calculateFileHash(path.join(dir, dbName));
+          this.lastRemote = meta;
+        }
+      };
+      await withTimeLimit(
+        upload(),
+        this.lockPushLimitMs,
+        'The sync location took too long to answer',
+        () => {
+          stopped = true;
+        }
+      );
+      this.setStatusDone(null);
+      this.reportLockPush(null);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.setStatusDone(message);
+      this.reportLockPush(message);
+    } finally {
+      stopped = true;
+      await (backend as SyncBackend | null)?.disconnect().catch(() => {});
+      await this.discardLockPush(prepared);
+    }
+  }
+
+  /**
+   * Tell the window how the sync before the last lock went: null when it worked. A failure stays
+   * on screen until it is dismissed, on the lock screen without the details (LockSyncNotice).
+   */
+  reportLockPush(error: string | null): void {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.mainWindow.webContents.send(IPC.SYNC_LOCK_RESULT, error);
+    }
+  }
+
   /**
    * Detect if there's a conflict between local and remote vaults.
    *
@@ -332,6 +504,7 @@ class SyncEngine {
   async detectConflict(
     vaultPath: string
   ): Promise<'none' | 'local_only' | 'remote_only' | 'conflict'> {
+    await this.lockPush;
     if (!this.backend) {
       throw new Error('No sync backend configured');
     }
@@ -475,6 +648,8 @@ class SyncEngine {
       this.backend = null;
     }
 
+    this.configKey = null;
+    this.configureFailed = false;
     this.lastSyncHash = null;
     this.lastRemote = null;
     await this.dropPrefetched();

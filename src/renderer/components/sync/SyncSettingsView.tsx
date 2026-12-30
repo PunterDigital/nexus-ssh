@@ -153,14 +153,15 @@ export const SyncSettingsView: React.FC = () => {
   // Helper that actually writes the config to the backend
   const saveConfig = useCallback(async () => {
     try {
-      await window.nexus.sync.configure({
+      const saved = (await window.nexus.sync.configure({
         backendType: selectedBackend,
         backendConfig,
         syncInterval,
         syncOnLock,
         syncOnLaunch,
         conflictResolution,
-      });
+      })) as { warning: string | null } | null;
+      if (saved?.warning) addNotification('warning', saved.warning);
       setSaveState('saved');
       setTimeout(() => setSaveState('idle'), 1500);
     } catch (err) {

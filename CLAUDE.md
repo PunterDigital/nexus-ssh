@@ -148,6 +148,22 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   Lock and Settings. Sidebar width/collapsed persist in app settings. The global `.input` class sets
   `width: 100%` (unlayered, so it beats `w-*`): size inputs with a wrapper. One terminal tab per
   host (`connectSession` reuses an open one), so E2E needing N tabs creates N hosts.
+- Locking (#7432, #7436, #7438, #7447). Every lock goes through `vaultEngine.requestLock()`, which counts:
+  code that closes and reopens the vault itself (sync pull, password change) or is still opening it
+  compares `lockRequests()` and leaves the vault locked if it moved. Use `lock()` only for such an own reopen.
+  - **System lock** (idle, sleep, screen lock; also window closed, page reloaded, renderer gone:
+    `securityManager.lockWithPage`): `lockVault()` always runs every step, whatever state the vault is in:
+    lock, close all sessions, tell every window.
+  - **Lock button** (`security/lock-by-user.ts`): the sessions keep running but `security/session-guard.ts` refuses
+    every `ssh:*` / `sftp:*` session call until a vault with the same key is open. Another vault closes them.
+    Register new session calls with `handleSessionCall`, not `ipcMain.handle`. After every unlock the window compares
+    `vault.sessionEpoch()` and drops tabs whose sessions main closed (`lib/session-epoch.ts`).
+  - **Sync on lock**: the encrypted file is copied to a temp folder, the vault is locked, and the copy is
+    uploaded in the background with its own backend (`syncEngine.startLockPush`); later pushes and pulls wait
+    for it. SFTP gets the known hosts read before the lock. A failure shows through `LockSyncNotice` (ToastHost):
+    without details on the lock screen, with them once unlocked. SFTP and S3 fail after 30 s of silence.
+  - Released builds have no Reload or developer tools (`app-menu.ts`, `devTools: !app.isPackaged`).
+  E2E: `lock-sessions.spec.ts`.
 - Lock screen (#2366): `LockScreen` + `CreateVaultDialog` share `vault/LockLayout.tsx` (backdrop that
   scrolls when the window is short, card, logo, error). `Button` defaults to `secondary`: pass
   `variant="primary"` for the main action.

@@ -9,8 +9,7 @@ import { IPC, VAULT_FILE_EXTENSION } from '../../shared/constants';
 import { vaultEngine } from '../vault/index';
 import { initSodium, deriveKey, generateSalt, zeroBuffer } from '../kdf';
 import { resolveVaultDir } from './fs-handlers';
-import * as crud from '../vault/crud';
-import { securityManager } from '../security';
+import { lockByUser } from '../security/lock-by-user';
 import { sessionGuard } from '../security/session-guard';
 import { getStoreDir as hardwareKeyStoreDir } from '../hardware-key/index';
 import { recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
@@ -143,10 +142,7 @@ export function registerVaultHandlers(): void {
   // The sessions keep running, but out of reach until the same vault is open again (#7432).
   ipcMain.handle(IPC.VAULT_LOCK, async () => {
     try {
-      sessionGuard.hide();
-      await pushBeforeLock();
-      vaultEngine.requestLock();
-      await securityManager.clearCopiedSecretNow(); // #5612
+      await lockByUser({ closeSessions: false });
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -158,10 +154,7 @@ export function registerVaultHandlers(): void {
   // (a plain lock keeps them; the idle/OS lock in src/main/security closes them).
   ipcMain.handle(IPC.VAULT_SWITCH, async () => {
     try {
-      sessionGuard.closeAll();
-      await pushBeforeLock();
-      vaultEngine.requestLock();
-      await securityManager.clearCopiedSecretNow(); // #5612
+      await lockByUser({ closeSessions: true });
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -307,30 +300,4 @@ export function registerVaultHandlers(): void {
       return fail(err instanceof Error ? err.message : String(err));
     }
   });
-}
-
-/** If sync-on-lock is on, push the open vault before it is locked. Never throws. */
-async function pushBeforeLock(): Promise<void> {
-  try {
-    const vaultPath = vaultEngine.getVaultPath();
-    if (vaultPath && vaultEngine.isUnlocked()) {
-      const state = await crud.getSyncState();
-      if (state && state.backend_config) {
-        try {
-          const parsed = JSON.parse(state.backend_config);
-          const syncOnLock = parsed?.syncOnLock !== false;
-          const backendConfig = parsed?.backendConfig ?? parsed;
-          if (syncOnLock && backendConfig && backendConfig.type) {
-            const { syncEngine } = require('../sync/engine');
-            await syncEngine.configure(backendConfig);
-            await syncEngine.push(vaultPath);
-          }
-        } catch {
-          // Don't block the lock if sync fails
-        }
-      }
-    }
-  } catch {
-    // Don't block the lock if reading sync state fails
-  }
 }

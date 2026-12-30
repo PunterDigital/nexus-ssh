@@ -17,8 +17,9 @@ export const AppHeader: React.FC = () => {
   const lockVault = useVaultStore((s) => s.lockVault);
 
   const handleLock = async () => {
-    await lockVault();
+    // The lock screen comes first: locking must not look like it waits for anything (#7447).
     setLockScreenVisible(true);
+    await lockVault();
   };
 
   const settingsActive = currentView === 'settings';

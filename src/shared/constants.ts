@@ -163,6 +163,7 @@ export const IPC = {
   SYNC_SET_ENABLED: 'sync:set-enabled',
   SYNC_TEST_CONNECTION: 'sync:test-connection',
   SYNC_STATUS_UPDATE: 'sync:status-update',
+  SYNC_LOCK_RESULT: 'sync:lock-result',
 
   // Snippets
   SNIPPETS_LIST: 'snippets:list',

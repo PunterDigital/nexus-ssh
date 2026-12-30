@@ -14,6 +14,10 @@ import {
 import type { Readable } from 'stream';
 import type { SyncBackend, BackendConfig, FileMetadata } from '../types';
 
+/** Reaching the server, and any silence after that, may take this long (#7447). */
+const CONNECT_TIMEOUT_MS = 15_000;
+export const S3_STALL_MS = 30_000;
+
 export class S3SyncBackend implements SyncBackend {
   readonly type = 's3' as const;
   readonly displayName = 'Amazon S3';
@@ -22,6 +26,8 @@ export class S3SyncBackend implements SyncBackend {
   private bucket: string = '';
   private prefix: string = '';
   private connected = false;
+
+  constructor(private readonly stallMs = S3_STALL_MS) {}
 
   async connect(config: BackendConfig): Promise<void> {
     if (this.connected) {
@@ -42,6 +48,10 @@ export class S3SyncBackend implements SyncBackend {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
       },
+      // The SDK waits for ever by default. The socket limit is for silence, so a big upload
+      // on a slow line still gets through.
+      requestHandler: { connectionTimeout: CONNECT_TIMEOUT_MS, socketTimeout: this.stallMs },
+      maxAttempts: 2,
     };
 
     // Custom endpoint for S3-compatible stores

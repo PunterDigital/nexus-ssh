@@ -167,6 +167,8 @@ export default function App(): React.ReactElement {
   }, [setView, setLockScreenVisible]);
 
   useVaultLocked(handleVaultLocked);
+  // The upload that follows a lock (#7447).
+  useEffect(() => window.nexus.sync.onLockResult(useUIStore.getState().setLockSyncError), []);
   // A session that ends on its own (shell exit, lost connection) wherever its tab is (#4322).
   useSSHClose(useTerminalStore.getState().handleSessionClosed);
   useTerminalPrefsCache(!lockScreenVisible);

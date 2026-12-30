@@ -2,6 +2,9 @@ import { useSFTPStore } from '../stores/sftp-store';
 import { useTerminalStore } from '../stores/terminal-store';
 import { useUIStore } from '../stores/ui-store';
 
+/** Stands in for a sync error whose details belong to a vault that isn't open. */
+const LOCK_SYNC_NO_DETAILS = 'Push the vault from Settings → Vault Sync to see why.';
+
 let known: number | null = null;
 
 /**
@@ -16,5 +19,8 @@ export async function dropClosedSessions(): Promise<void> {
   if (unchanged) return;
   useTerminalStore.getState().reset();
   useSFTPStore.getState().reset();
-  useUIStore.getState().setView('connections');
+  const ui = useUIStore.getState();
+  ui.setView('connections');
+  // The reason names the sync server of the vault that was locked: not for another vault.
+  if (ui.lockSyncError) ui.setLockSyncError(LOCK_SYNC_NO_DETAILS);
 }

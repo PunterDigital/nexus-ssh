@@ -176,6 +176,11 @@ export interface FileMetadata {
 export interface SyncConnectOptions {
   /** A user is waiting (Test Connection): unknown/changed SSH host keys may be prompted for. */
   interactive?: boolean;
+  /**
+   * The trusted host keys, read before the vault was locked (#7447). Without it they come from
+   * the open vault. Not used with `interactive`.
+   */
+  knownHosts?: KnownHost[];
 }
 
 export interface SyncBackend {

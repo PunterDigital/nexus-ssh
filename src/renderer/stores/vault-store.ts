@@ -145,11 +145,8 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
   },
 
   lockVault: async () => {
-    try {
-      await window.nexus.vault.lock();
-    } finally {
-      get().reset();
-    }
+    get().reset();
+    await window.nexus.vault.lock();
   },
 
   switchVault: async () => {

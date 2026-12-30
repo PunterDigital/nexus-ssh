@@ -279,6 +279,15 @@ const nexusAPI = {
         ipcRenderer.removeListener('sync:status-update', listener);
       };
     },
+    /** How the sync before a lock went: an error message, or null when it worked. */
+    onLockResult: (callback: (error: string | null) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, error: string | null) =>
+        callback(error);
+      ipcRenderer.on('sync:lock-result', listener);
+      return () => {
+        ipcRenderer.removeListener('sync:lock-result', listener);
+      };
+    },
   },
 
   // ── Snippets ───────────────────────────────────────────────

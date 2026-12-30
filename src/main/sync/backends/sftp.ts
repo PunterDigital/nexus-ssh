@@ -6,12 +6,16 @@ import { Client } from 'ssh2';
 import type { SFTPWrapper } from 'ssh2';
 import type { SyncBackend, BackendConfig, FileMetadata, SyncConnectOptions } from '../types';
 import { createHostVerifier, createPinnedHostVerifier } from '../../ssh/host-key';
+import { HostKeyChangedError } from '../errors';
+import { withStallLimit } from '../time-limit';
 import { joinRemote, locateRemote, normaliseRemoteDir, remoteDirChain } from './remote-dir';
 
 /** Background connections give up after this long. */
 const CONNECT_TIMEOUT_MS = 30_000;
 /** Interactive connections may wait on the host-key prompt, so they get longer. */
 const INTERACTIVE_CONNECT_TIMEOUT_MS = 60_000;
+/** A request or transfer that gets no answer for this long has failed (#7447). */
+export const SFTP_STALL_MS = 30_000;
 
 export class SFTPSyncBackend implements SyncBackend {
   readonly type = 'sftp' as const;
@@ -23,6 +27,8 @@ export class SFTPSyncBackend implements SyncBackend {
   /** The configured Remote Path ('' = the login's home directory). */
   private remoteDir = '';
   private remoteDirReady = false;
+
+  constructor(private readonly stallMs = SFTP_STALL_MS) {}
 
   /**
    * Connect and open the SFTP subsystem. The server's host key is always checked against
@@ -39,13 +45,13 @@ export class SFTPSyncBackend implements SyncBackend {
     const port = config.port ?? 22;
     const interactive = options.interactive === true;
     const prompted = interactive ? createHostVerifier(host, port) : null;
-    const pinned = interactive ? null : createPinnedHostVerifier(host, port);
+    const pinned = interactive ? null : createPinnedHostVerifier(host, port, options.knownHosts);
     const timeoutMs = interactive ? INTERACTIVE_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
 
     const hostKeyError = (): Error | null => {
       const where = `${host}:${port}`;
       if (pinned?.failure === 'changed') {
-        return new Error(
+        return new HostKeyChangedError(
           `The SFTP server's host key for ${where} has changed, so vault sync stopped. ` +
             'If you expect the change, use Test Connection in Settings → Vault Sync to review and trust the new key.'
         );
@@ -125,8 +131,12 @@ export class SFTPSyncBackend implements SyncBackend {
       return new Promise<void>((resolve) => {
         client.on('close', () => resolve());
         client.end();
-        // Safety: resolve after a short delay if close event doesn't fire
-        setTimeout(resolve, 2_000);
+        // A server that doesn't answer the goodbye is cut off
+        const timer = setTimeout(() => {
+          client.destroy();
+          resolve();
+        }, 2_000);
+        client.on('close', () => clearTimeout(timer));
       });
     }
   }
@@ -137,14 +147,27 @@ export class SFTPSyncBackend implements SyncBackend {
     }
     try {
       // Try reading the current directory as a connectivity test
-      return await new Promise<boolean>((resolve) => {
-        this.sftp!.readdir('.', (err) => {
-          resolve(!err);
-        });
-      });
+      return await this.answered('checking the connection', () =>
+        new Promise<boolean>((resolve) => {
+          this.sftp!.readdir('.', (err) => {
+            resolve(!err);
+          });
+        })
+      );
     } catch {
       return false;
     }
+  }
+
+  /** Run one request or transfer; without any answer for `stallMs` it fails and the line is cut. */
+  private answered<T>(what: string, start: (progress: () => void) => Promise<T>): Promise<T> {
+    const client = this.client;
+    return withStallLimit(
+      start,
+      this.stallMs,
+      `The SFTP server stopped answering while ${what}`,
+      () => client?.destroy()
+    );
   }
 
   async upload(localPath: string, remotePath: string): Promise<void> {
@@ -155,15 +178,17 @@ export class SFTPSyncBackend implements SyncBackend {
     await this.ensureRemoteDir();
     const target = joinRemote(this.remoteDir, remotePath);
 
-    return new Promise<void>((resolve, reject) => {
-      this.sftp!.fastPut(localPath, target, (err) => {
-        if (err) {
-          reject(new Error(`SFTP upload failed: ${err.message}`));
-        } else {
-          resolve();
-        }
-      });
-    });
+    return this.answered('uploading', (progress) =>
+      new Promise<void>((resolve, reject) => {
+        this.sftp!.fastPut(localPath, target, { step: progress }, (err) => {
+          if (err) {
+            reject(new Error(`SFTP upload failed: ${err.message}`));
+          } else {
+            resolve();
+          }
+        });
+      })
+    );
   }
 
   async download(remotePath: string, localPath: string): Promise<void> {
@@ -175,15 +200,17 @@ export class SFTPSyncBackend implements SyncBackend {
       (await this.stat(p)) !== null
     );
 
-    return new Promise<void>((resolve, reject) => {
-      this.sftp!.fastGet(source, localPath, (err) => {
-        if (err) {
-          reject(new Error(`SFTP download failed: ${err.message}`));
-        } else {
-          resolve();
-        }
-      });
-    });
+    return this.answered('downloading', (progress) =>
+      new Promise<void>((resolve, reject) => {
+        this.sftp!.fastGet(source, localPath, { step: progress }, (err) => {
+          if (err) {
+            reject(new Error(`SFTP download failed: ${err.message}`));
+          } else {
+            resolve();
+          }
+        });
+      })
+    );
   }
 
   async getRemoteMetadata(remotePath: string): Promise<FileMetadata | null> {
@@ -200,7 +227,7 @@ export class SFTPSyncBackend implements SyncBackend {
 
   /** Size and mtime of a remote file, or null if it doesn't exist. */
   private stat(remotePath: string): Promise<FileMetadata | null> {
-    return new Promise<FileMetadata | null>((resolve, reject) => {
+    return this.answered('looking for the vault', () => new Promise<FileMetadata | null>((resolve, reject) => {
       this.sftp!.stat(remotePath, (err, stats) => {
         if (err) {
           // File not found is not an error — return null
@@ -217,7 +244,7 @@ export class SFTPSyncBackend implements SyncBackend {
           lastModified: new Date(stats.mtime * 1000),
         });
       });
-    });
+    }));
   }
 
   /** Create the Remote Path folder (and its parents) if it doesn't exist yet. */
@@ -225,7 +252,7 @@ export class SFTPSyncBackend implements SyncBackend {
     if (this.remoteDirReady) return;
     for (const dir of remoteDirChain(this.remoteDir)) {
       if (await this.stat(dir)) continue;
-      await new Promise<void>((resolve, reject) => {
+      await this.answered('creating the Remote Path folder', () => new Promise<void>((resolve, reject) => {
         this.sftp!.mkdir(dir, (err) => {
           if (err) {
             reject(new Error(`SFTP couldn't create the Remote Path folder ${dir}: ${err.message}`));
@@ -233,7 +260,7 @@ export class SFTPSyncBackend implements SyncBackend {
             resolve();
           }
         });
-      });
+      }));
     }
     this.remoteDirReady = true;
   }
