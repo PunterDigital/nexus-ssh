@@ -144,7 +144,7 @@ export function registerVaultHandlers(): void {
   ipcMain.handle(IPC.VAULT_LOCK, async () => {
     try {
       await pushBeforeLock();
-      vaultEngine.lock();
+      vaultEngine.requestLock();
       await securityManager.clearCopiedSecretNow(); // #5612
       return ok(null);
     } catch (err: unknown) {
@@ -158,7 +158,7 @@ export function registerVaultHandlers(): void {
   ipcMain.handle(IPC.VAULT_SWITCH, async () => {
     try {
       await pushBeforeLock();
-      vaultEngine.lock();
+      vaultEngine.requestLock();
       await securityManager.clearCopiedSecretNow(); // #5612
       try {
         sshManager.destroyAll();
@@ -213,10 +213,11 @@ export function registerVaultHandlers(): void {
         }
 
         // Lock the current vault first
+        const lockMark = vaultEngine.lockRequests();
         vaultEngine.lock();
 
         // Re-open with old password to verify correctness
-        await vaultEngine.unlock(currentPath, oldPassword);
+        await vaultEngine.unlock(currentPath, oldPassword, null, lockMark);
 
         // Read the full database content
         const dbKey = vaultEngine.getDbKey();
@@ -249,10 +250,12 @@ export function registerVaultHandlers(): void {
         // (the new key is reused: the reopen proves the rekeyed file opens with it, #5661)
         vaultEngine.lock();
         try {
-          await vaultEngine.unlock(currentPath, newPassword, {
-            key: newKey,
-            salt: newSalt.toString('base64'),
-          });
+          await vaultEngine.unlock(
+            currentPath,
+            newPassword,
+            { key: newKey, salt: newSalt.toString('base64') },
+            lockMark,
+          );
         } finally {
           zeroBuffer(newKey);
         }

@@ -43,6 +43,7 @@ function engineVault(): EngineVault {
       await vaultEngine.unlock(dbPath, password, held);
       forget();
     },
+    lockRequests: () => vaultEngine.lockRequests(),
     forget,
     bumpGenerationIfOpen: async (dbPath) => {
       if (openAt(dbPath)) await vaultEngine.bumpSyncGeneration();

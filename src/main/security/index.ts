@@ -4,12 +4,12 @@
 // and coordinates vault locking with the renderer.
 // ============================================================
 
-import type { BrowserWindow } from 'electron';
-import { clipboard, powerMonitor } from 'electron';
+import { BrowserWindow, clipboard, powerMonitor } from 'electron';
 import { vaultEngine } from '../vault';
 import { sshManager } from '../ssh';
 import { sftpManager } from '../sftp';
 import {
+  IPC,
   DEFAULT_AUTO_LOCK_TIMEOUT,
   DEFAULT_CLIPBOARD_CLEAR_TIMEOUT,
 } from '../../shared/constants';
@@ -34,16 +34,7 @@ class SecurityManager {
   private clipboardTimer: ReturnType<typeof setTimeout> | null = null;
   private autoLockTimeout: number = DEFAULT_AUTO_LOCK_TIMEOUT; // minutes
   private clipboardClearTimeout: number = DEFAULT_CLIPBOARD_CLEAR_TIMEOUT; // seconds
-  private mainWindow: BrowserWindow | null = null;
   private lastClipboardText: string | null = null;
-
-  // ---------------------------------------------------------------------------
-  // Window reference
-  // ---------------------------------------------------------------------------
-
-  setMainWindow(win: BrowserWindow): void {
-    this.mainWindow = win;
-  }
 
   // ---------------------------------------------------------------------------
   // Initialise all security monitoring
@@ -110,13 +101,14 @@ class SecurityManager {
   // Lock vault — close DB, zero key, notify renderer
   // ---------------------------------------------------------------------------
 
+  /**
+   * The system's lock (idle, sleep, screen lock). Every step runs whatever state the vault is
+   * in (#7436): after the Lock button the sessions are still running, and during a sync pull
+   * the vault is closed for a moment and would be opened again.
+   */
   lockVault(): void {
-    if (!vaultEngine.isUnlocked()) {
-      return; // already locked, nothing to do
-    }
-
     // 1. Lock the vault engine (closes DB, zeros key buffer)
-    vaultEngine.lock();
+    vaultEngine.requestLock();
     // A secret we copied doesn't outlive the vault (#5612).
     void this.clearCopiedSecretNow();
 
@@ -132,9 +124,9 @@ class SecurityManager {
       // Best-effort cleanup
     }
 
-    // 3. Notify the renderer to show the lock screen
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      this.mainWindow.webContents.send('security:vault-locked');
+    // 3. Every window drops the vault's data and shows the lock screen
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(IPC.SECURITY_VAULT_LOCKED);
     }
   }
 
@@ -232,7 +224,6 @@ class SecurityManager {
     this.stopIdleMonitoring();
     this.clearClipboardTimer();
     this.lastClipboardText = null;
-    this.mainWindow = null;
   }
 }
 

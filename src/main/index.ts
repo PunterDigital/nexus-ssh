@@ -116,6 +116,18 @@ async function startRendererServer(): Promise<string> {
   return `http://localhost:${address.port}`;
 }
 
+/**
+ * Point everything that sends to the window at this one. Runs for every window: on macOS the
+ * window can be closed and opened again while the app keeps running (#7436).
+ */
+function registerWindow(win: BrowserWindow): void {
+  sshManager.setMainWindow(win);
+  hostKeyPrompter.setMainWindow(win);
+  sftpManager.setMainWindow(win);
+  syncEngine.setMainWindow(win);
+  setUpdaterWindow(win);
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -141,6 +153,8 @@ function createWindow(): void {
       experimentalFeatures: false,
     },
   });
+
+  registerWindow(mainWindow);
 
   // Set Content-Security-Policy headers
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -225,16 +239,6 @@ app.whenReady().then(async () => {
   // Argon2id runs in a worker (#5661): start it now so the first unlock doesn't wait for it to start.
   warmKdfWorker();
   await sodiumReady;
-
-  // Wire singletons to the main window for IPC push events
-  if (mainWindow) {
-    sshManager.setMainWindow(mainWindow);
-    hostKeyPrompter.setMainWindow(mainWindow);
-    sftpManager.setMainWindow(mainWindow);
-    syncEngine.setMainWindow(mainWindow);
-    securityManager.setMainWindow(mainWindow);
-    setUpdaterWindow(mainWindow);
-  }
 
   // Initialise security monitoring (idle auto-lock, power-monitor listeners)
   securityManager.init();
