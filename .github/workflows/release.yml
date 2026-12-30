@@ -13,14 +13,12 @@ jobs:
   windows:
     name: Build Windows
     runs-on: windows-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -33,15 +31,10 @@ jobs:
             exit 1
           fi
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/check-sqlcipher.mjs
       - run: pnpm build
       - run: pnpm exec electron-builder --win --publish never
-      # Proof that these files came from this workflow and commit, for anyone who wants to check one.
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            dist-release/*.exe
-            dist-release/latest.yml
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-Windows
           path: |
@@ -53,14 +46,12 @@ jobs:
   macos:
     name: Build macOS
     runs-on: macos-15
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -73,6 +64,7 @@ jobs:
             exit 1
           fi
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/check-sqlcipher.mjs
       - run: pnpm build
       - name: Add the Intel (x64) SQLCipher binary alongside arm64
         working-directory: node_modules/@journeyapps/sqlcipher
@@ -80,6 +72,7 @@ jobs:
         run: |
           node "$(node -p "require.resolve('@mapbox/node-pre-gyp/bin/node-pre-gyp', { paths: [process.cwd()] })")" install --target_arch=x64 --update-binary
           ls lib/binding
+      - run: node scripts/check-sqlcipher.mjs darwin-x64
       - run: pnpm exec electron-builder --mac --publish never
       # CI has no macOS job, so the Mac app gets its checks here.
       - name: Check the macOS apps
@@ -92,12 +85,7 @@ jobs:
             codesign --verify --deep --strict "$app"
           done
           NEXUS_E2E_EXECUTABLE="$PWD/dist-release/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            dist-release/*.dmg
-            dist-release/latest-mac.yml
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macOS
           path: |
@@ -116,13 +104,22 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-Windows
           path: out
-      - uses: actions/setup-node@v7
+      # Proof that these files came from this workflow and commit, for anyone who wants to check one.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            out/*.exe
+            out/latest.yml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Sign
@@ -151,13 +148,21 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-macOS
           path: out
-      - uses: actions/setup-node@v7
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            out/*.dmg
+            out/latest-mac.yml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Sign
