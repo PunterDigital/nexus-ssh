@@ -1,0 +1,125 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Open sessions belong to the vault they were opened from (#7432).
+const fake = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
+  path: null as string | null,
+  key: null as Buffer | null,
+  opened: () => {},
+}));
+
+vi.mock('electron', () => ({
+  ipcMain: {
+    handle: (channel: string, fn: (...args: unknown[]) => unknown) => fake.handlers.set(channel, fn),
+  },
+}));
+vi.mock('../../src/main/vault', () => ({
+  vaultEngine: {
+    onUnlocked: (listener: () => void) => {
+      fake.opened = listener;
+    },
+    getVaultPath: () => fake.path,
+    getDbKey: () => fake.key,
+  },
+}));
+const ssh = vi.hoisted(() => ({
+  destroyAll: vi.fn(),
+  holdOutput: vi.fn(),
+  write: vi.fn(),
+  resize: vi.fn(),
+  disconnect: vi.fn(),
+  markRendererReady: vi.fn(() => 'terminal history'),
+  listSessions: vi.fn(() => [{ id: 's1' }]),
+}));
+vi.mock('../../src/main/ssh/index', () => ({ sshManager: ssh, HANDSHAKE_TIMEOUT_MS: 1 }));
+vi.mock('../../src/main/ssh/host-key', () => ({
+  hostKeyPrompter: { registerHandlers: () => {} },
+  createHostVerifier: vi.fn(),
+}));
+vi.mock('../../src/main/vault/crud', () => ({}));
+const sftp = vi.hoisted(() => ({
+  destroyAll: vi.fn(),
+  listDirectory: vi.fn(async () => ['file']),
+  deleteItem: vi.fn(async () => {}),
+}));
+vi.mock('../../src/main/sftp/index', () => ({ sftpManager: sftp }));
+
+const { sessionGuard, SESSIONS_LOCKED } = await import('../../src/main/security/session-guard');
+const { registerSSHHandlers } = await import('../../src/main/ipc/ssh-handlers');
+const { registerSFTPHandlers } = await import('../../src/main/ipc/sftp-handlers');
+const { IPC } = await import('../../src/shared/constants');
+
+sessionGuard.init();
+registerSSHHandlers();
+registerSFTPHandlers();
+
+const openVault = (path: string, key: string) => {
+  fake.path = path;
+  fake.key = Buffer.from(key.padEnd(32, '.'));
+  fake.opened();
+};
+const call = (channel: string, ...args: unknown[]) => fake.handlers.get(channel)!(null, ...args);
+const refused = { success: false, error: SESSIONS_LOCKED };
+
+beforeEach(() => {
+  sessionGuard.closeAll();
+  openVault('C:/vaults/work.db', 'work-key');
+  vi.clearAllMocks();
+});
+
+describe('session guard', () => {
+  it('refuses every session call after the Lock button, and closes nothing', async () => {
+    sessionGuard.hide();
+    const calls = Object.entries(IPC).filter(
+      ([name, channel]) =>
+        fake.handlers.has(channel) && (/^SFTP_/.test(name) || (/^SSH_/.test(name) && name !== 'SSH_TEST_CONNECT')),
+    );
+    expect(calls.length).toBeGreaterThan(15);
+    for (const [, channel] of calls) expect(await call(channel, 's1', 'x')).toEqual(refused);
+    expect(ssh.write).not.toHaveBeenCalled();
+    expect(ssh.holdOutput).toHaveBeenCalledTimes(1);
+    expect(ssh.destroyAll).not.toHaveBeenCalled();
+    expect(sftp.destroyAll).not.toHaveBeenCalled();
+  });
+
+  it('gives the sessions back once the same vault is open again, under any file name', async () => {
+    const epoch = sessionGuard.epoch();
+    sessionGuard.hide();
+    openVault('C:/vaults/renamed.db', 'work-key');
+    expect(await call(IPC.SSH_MARK_READY, 's1')).toEqual({ success: true, data: 'terminal history' });
+    expect(await call(IPC.SFTP_LIST, 's1', '/')).toEqual({ success: true, data: ['file'] });
+    expect(ssh.destroyAll).not.toHaveBeenCalled();
+    expect(sessionGuard.epoch()).toBe(epoch);
+  });
+
+  it('closes the sessions when another vault is opened, also one with the same file name', () => {
+    for (const path of ['C:/vaults/other.db', 'C:/vaults/work.db']) {
+      openVault('C:/vaults/work.db', 'work-key');
+      vi.clearAllMocks();
+      const epoch = sessionGuard.epoch();
+      sessionGuard.hide();
+      openVault(path, 'other-key');
+      expect(ssh.destroyAll).toHaveBeenCalledTimes(1);
+      expect(sftp.destroyAll).toHaveBeenCalledTimes(1);
+      expect(sessionGuard.epoch()).toBeGreaterThan(epoch);
+    }
+  });
+
+  it('closes the sessions when their locked vault is deleted, also after a rename', () => {
+    sessionGuard.hide();
+    sessionGuard.vaultRenamed('C:/vaults/work.db', 'C:/vaults/old.db');
+    sessionGuard.vaultDeleted('C:/vaults/work.db');
+    expect(ssh.destroyAll).not.toHaveBeenCalled();
+    sessionGuard.vaultDeleted('C:/vaults/old.db');
+    expect(ssh.destroyAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the sessions when the app reopens the open vault with a new key', () => {
+    openVault('C:/vaults/work.db', 'key-after-password-change');
+    expect(ssh.destroyAll).not.toHaveBeenCalled();
+    // ...and the new key is the one that brings them back after a lock.
+    sessionGuard.hide();
+    openVault('C:/vaults/work.db', 'key-after-password-change');
+    expect(ssh.destroyAll).not.toHaveBeenCalled();
+  });
+});

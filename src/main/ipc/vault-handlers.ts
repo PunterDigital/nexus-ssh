@@ -10,9 +10,8 @@ import { vaultEngine } from '../vault/index';
 import { initSodium, deriveKey, generateSalt, zeroBuffer } from '../kdf';
 import { resolveVaultDir } from './fs-handlers';
 import * as crud from '../vault/crud';
-import { sshManager } from '../ssh';
-import { sftpManager } from '../sftp';
 import { securityManager } from '../security';
+import { sessionGuard } from '../security/session-guard';
 import { getStoreDir as hardwareKeyStoreDir } from '../hardware-key/index';
 import { recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
 import { pinStore } from '../vault/pin-unlock';
@@ -141,8 +140,10 @@ export function registerVaultHandlers(): void {
   );
 
   // ── VAULT_LOCK ──────────────────────────────────────────────
+  // The sessions keep running, but out of reach until the same vault is open again (#7432).
   ipcMain.handle(IPC.VAULT_LOCK, async () => {
     try {
+      sessionGuard.hide();
       await pushBeforeLock();
       vaultEngine.requestLock();
       await securityManager.clearCopiedSecretNow(); // #5612
@@ -157,19 +158,10 @@ export function registerVaultHandlers(): void {
   // (a plain lock keeps them; the idle/OS lock in src/main/security closes them).
   ipcMain.handle(IPC.VAULT_SWITCH, async () => {
     try {
+      sessionGuard.closeAll();
       await pushBeforeLock();
       vaultEngine.requestLock();
       await securityManager.clearCopiedSecretNow(); // #5612
-      try {
-        sshManager.destroyAll();
-      } catch {
-        // Best-effort cleanup
-      }
-      try {
-        sftpManager.destroyAll();
-      } catch {
-        // Best-effort cleanup
-      }
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -184,6 +176,10 @@ export function registerVaultHandlers(): void {
       return fail(err instanceof Error ? err.message : String(err));
     }
   });
+
+  // ── VAULT_SESSION_EPOCH ─────────────────────────────────────
+  // Changes when main closed the sessions, so the window drops tabs that are gone (#7432).
+  ipcMain.handle(IPC.VAULT_SESSION_EPOCH, async () => ok(sessionGuard.epoch()));
 
   // ── VAULT_EXISTS ────────────────────────────────────────────
   ipcMain.handle(IPC.VAULT_EXISTS, async () => {
@@ -273,6 +269,7 @@ export function registerVaultHandlers(): void {
     try {
       const renamed = await renameVault(vaultPath, newName, await vaultFileContext());
       pinStore.rename(vaultPath, renamed);
+      sessionGuard.vaultRenamed(vaultPath, renamed);
       return ok(renamed);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -283,6 +280,7 @@ export function registerVaultHandlers(): void {
     try {
       await deleteVault(vaultPath, await vaultFileContext());
       pinStore.clear(vaultPath);
+      sessionGuard.vaultDeleted(vaultPath);
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

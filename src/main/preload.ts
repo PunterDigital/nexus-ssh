@@ -42,6 +42,9 @@ const nexusAPI = {
     /** Path of the unlocked vault, or null when locked. */
     current: () =>
       call<string | null>('vault:current'),
+    /** Changes each time main closed the open sessions. */
+    sessionEpoch: () =>
+      call<number>('vault:session-epoch'),
     changePassword: (oldPassword: string, newPassword: string) =>
       call('vault:change-password', oldPassword, newPassword),
     /** Rename a locked vault's files (and its unlock data). Resolves to the new path. */

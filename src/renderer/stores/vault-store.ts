@@ -9,6 +9,7 @@ import type {
   SSHKey,
 } from '../../shared/types';
 import * as webauthnPrf from '../lib/webauthn-prf';
+import { dropClosedSessions } from '../lib/session-epoch';
 
 // ============================================================
 // Vault Store — manages vault data (hosts, groups, identities, etc.)
@@ -121,6 +122,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
     try {
       // Backend creates the .db file and leaves the vault unlocked
       await window.nexus.vault.create(password, name);
+      await dropClosedSessions();
       set({ unlocked: true, loading: false });
       await get().loadAll();
     } catch (err) {
@@ -133,6 +135,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
     set({ loading: true, error: null });
     try {
       await window.nexus.vault.unlock(password, vaultPath);
+      await dropClosedSessions();
       set({ unlocked: true, loading: false });
       await get().loadAll();
     } catch (err) {
@@ -163,6 +166,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
     set({ loading: true, error: null });
     try {
       await window.nexus.pin.unlock(vaultPath, pin);
+      await dropClosedSessions();
     } catch (err) {
       set({ loading: false });
       throw err;
@@ -186,6 +190,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
         userHandle: enroll.userHandle,
         userVerification: enroll.userVerification,
       });
+      await dropClosedSessions();
       set({ unlocked: true, loading: false });
       await get().loadAll();
     } catch (err) {
@@ -208,6 +213,7 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
         vaultPath,
         prfOutput: assertion.prfOutput,
       });
+      await dropClosedSessions();
       set({ unlocked: true, loading: false });
       await get().loadAll();
     } catch (err) {

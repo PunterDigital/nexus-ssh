@@ -2,7 +2,7 @@
 // Nexus SSH Client — SFTP IPC Handlers
 // ============================================================
 
-import { ipcMain } from 'electron';
+import { handleSessionCall } from '../security/session-guard';
 import { IPC } from '../../shared/constants';
 import { sftpManager } from '../sftp/index';
 import type { DownloadConflictChoice } from '../../shared/types';
@@ -18,7 +18,7 @@ function fail(error: string) {
 
 export function registerSFTPHandlers(): void {
   // ── SFTP_LIST ───────────────────────────────────────────────
-  ipcMain.handle(IPC.SFTP_LIST, async (_event, sessionId: string, remotePath: string) => {
+  handleSessionCall(IPC.SFTP_LIST, async (_event, sessionId: string, remotePath: string) => {
     try {
       const entries = await sftpManager.listDirectory(sessionId, remotePath);
       return ok(entries);
@@ -28,7 +28,7 @@ export function registerSFTPHandlers(): void {
   });
 
   // ── SFTP_UPLOAD ─────────────────────────────────────────────
-  ipcMain.handle(
+  handleSessionCall(
     IPC.SFTP_UPLOAD,
     async (_event, sessionId: string, localPath: string, remotePath: string) => {
       try {
@@ -41,7 +41,7 @@ export function registerSFTPHandlers(): void {
   );
 
   // ── SFTP_DOWNLOAD ───────────────────────────────────────────
-  ipcMain.handle(
+  handleSessionCall(
     IPC.SFTP_DOWNLOAD,
     async (
       _event,
@@ -66,7 +66,7 @@ export function registerSFTPHandlers(): void {
   );
 
   // ── SFTP_MKDIR ──────────────────────────────────────────────
-  ipcMain.handle(IPC.SFTP_MKDIR, async (_event, sessionId: string, remotePath: string) => {
+  handleSessionCall(IPC.SFTP_MKDIR, async (_event, sessionId: string, remotePath: string) => {
     try {
       await sftpManager.mkdir(sessionId, remotePath);
       return ok(null);
@@ -76,7 +76,7 @@ export function registerSFTPHandlers(): void {
   });
 
   // ── SFTP_DELETE ─────────────────────────────────────────────
-  ipcMain.handle(
+  handleSessionCall(
     IPC.SFTP_DELETE,
     async (_event, sessionId: string, remotePath: string, isDirectory?: boolean) => {
       try {
@@ -89,7 +89,7 @@ export function registerSFTPHandlers(): void {
   );
 
   // ── SFTP_RENAME ─────────────────────────────────────────────
-  ipcMain.handle(
+  handleSessionCall(
     IPC.SFTP_RENAME,
     async (_event, sessionId: string, oldPath: string, newPath: string) => {
       try {
@@ -102,7 +102,7 @@ export function registerSFTPHandlers(): void {
   );
 
   // ── SFTP_STAT ───────────────────────────────────────────────
-  ipcMain.handle(IPC.SFTP_STAT, async (_event, sessionId: string, remotePath: string) => {
+  handleSessionCall(IPC.SFTP_STAT, async (_event, sessionId: string, remotePath: string) => {
     try {
       const stat = await sftpManager.stat(sessionId, remotePath);
       return ok(stat);
@@ -112,7 +112,7 @@ export function registerSFTPHandlers(): void {
   });
 
   // ── SFTP_CHMOD ──────────────────────────────────────────────
-  ipcMain.handle(
+  handleSessionCall(
     IPC.SFTP_CHMOD,
     async (_event, sessionId: string, remotePath: string, mode: string) => {
       try {
@@ -127,7 +127,7 @@ export function registerSFTPHandlers(): void {
   );
 
   // ── SFTP_TRANSFER_PAUSE ─────────────────────────────────────
-  ipcMain.handle(IPC.SFTP_TRANSFER_PAUSE, async (_event, transferId: string) => {
+  handleSessionCall(IPC.SFTP_TRANSFER_PAUSE, async (_event, transferId: string) => {
     try {
       sftpManager.pauseTransfer(transferId);
       return ok(null);
@@ -137,7 +137,7 @@ export function registerSFTPHandlers(): void {
   });
 
   // ── SFTP_TRANSFER_RESUME ────────────────────────────────────
-  ipcMain.handle(IPC.SFTP_TRANSFER_RESUME, async (_event, transferId: string) => {
+  handleSessionCall(IPC.SFTP_TRANSFER_RESUME, async (_event, transferId: string) => {
     try {
       sftpManager.resumeTransfer(transferId);
       return ok(null);
@@ -147,7 +147,7 @@ export function registerSFTPHandlers(): void {
   });
 
   // ── SFTP_TRANSFER_CANCEL ────────────────────────────────────
-  ipcMain.handle(IPC.SFTP_TRANSFER_CANCEL, async (_event, transferId: string) => {
+  handleSessionCall(IPC.SFTP_TRANSFER_CANCEL, async (_event, transferId: string) => {
     try {
       sftpManager.cancelTransfer(transferId);
       return ok(null);

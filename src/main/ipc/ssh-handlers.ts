@@ -8,6 +8,7 @@ import { IPC } from '../../shared/constants';
 import { sshManager, HANDSHAKE_TIMEOUT_MS } from '../ssh/index';
 import { createHostVerifier, hostKeyPrompter } from '../ssh/host-key';
 import * as crud from '../vault/crud';
+import { handleSessionCall } from '../security/session-guard';
 
 /** Wrap a handler result in a standardised envelope. */
 function ok<T>(data: T) {
@@ -23,7 +24,7 @@ export function registerSSHHandlers(): void {
   hostKeyPrompter.registerHandlers();
 
   // ── SSH_CONNECT ─────────────────────────────────────────────
-  ipcMain.handle(IPC.SSH_CONNECT, async (_event, hostId: string) => {
+  handleSessionCall(IPC.SSH_CONNECT, async (_event, hostId: string) => {
     try {
       // 1. Resolve credentials from the vault (walks group inheritance)
       const credentials = await crud.resolveCredentials(hostId);
@@ -58,7 +59,7 @@ export function registerSSHHandlers(): void {
   // ── SSH_RECONNECT ───────────────────────────────────────────
   // A dropped terminal session connects again under the same id, so its tab and output stay
   // (#4322). The host comes from main's record of the session, not from the renderer.
-  ipcMain.handle(IPC.SSH_RECONNECT, async (_event, sessionId: string) => {
+  handleSessionCall(IPC.SSH_RECONNECT, async (_event, sessionId: string) => {
     try {
       const target = sshManager.reconnectTarget(sessionId);
       if (!target) throw new Error('This session can no longer reconnect');
@@ -166,7 +167,7 @@ export function registerSSHHandlers(): void {
   );
 
   // ── SSH_DISCONNECT ──────────────────────────────────────────
-  ipcMain.handle(IPC.SSH_DISCONNECT, async (_event, sessionId: string) => {
+  handleSessionCall(IPC.SSH_DISCONNECT, async (_event, sessionId: string) => {
     try {
       sshManager.disconnect(sessionId);
       return ok(null);
@@ -176,7 +177,7 @@ export function registerSSHHandlers(): void {
   });
 
   // ── SSH_WRITE ───────────────────────────────────────────────
-  ipcMain.handle(IPC.SSH_WRITE, async (_event, sessionId: string, data: string) => {
+  handleSessionCall(IPC.SSH_WRITE, async (_event, sessionId: string, data: string) => {
     try {
       sshManager.write(sessionId, data);
       return ok(null);
@@ -186,7 +187,7 @@ export function registerSSHHandlers(): void {
   });
 
   // ── SSH_RESIZE ──────────────────────────────────────────────
-  ipcMain.handle(IPC.SSH_RESIZE, async (_event, sessionId: string, cols: number, rows: number) => {
+  handleSessionCall(IPC.SSH_RESIZE, async (_event, sessionId: string, cols: number, rows: number) => {
     try {
       sshManager.resize(sessionId, cols, rows);
       return ok(null);
@@ -198,7 +199,7 @@ export function registerSSHHandlers(): void {
   // ── SSH_MARK_READY ──────────────────────────────────────────
   // Renderer calls this once the xterm instance has mounted so that
   // any buffered PTY output gets flushed back.
-  ipcMain.handle(IPC.SSH_MARK_READY, async (_event, sessionId: string) => {
+  handleSessionCall(IPC.SSH_MARK_READY, async (_event, sessionId: string) => {
     try {
       const buffered = sshManager.markRendererReady(sessionId);
       return ok(buffered);
@@ -208,7 +209,7 @@ export function registerSSHHandlers(): void {
   });
 
   // ── SSH_LIST_SESSIONS ───────────────────────────────────────
-  ipcMain.handle(IPC.SSH_LIST_SESSIONS, async () => {
+  handleSessionCall(IPC.SSH_LIST_SESSIONS, async () => {
     try {
       return ok(sshManager.listSessions());
     } catch (err: unknown) {

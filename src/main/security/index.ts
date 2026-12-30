@@ -6,8 +6,7 @@
 
 import { BrowserWindow, clipboard, powerMonitor } from 'electron';
 import { vaultEngine } from '../vault';
-import { sshManager } from '../ssh';
-import { sftpManager } from '../sftp';
+import { sessionGuard } from './session-guard';
 import {
   IPC,
   DEFAULT_AUTO_LOCK_TIMEOUT,
@@ -113,16 +112,7 @@ class SecurityManager {
     void this.clearCopiedSecretNow();
 
     // 2. Disconnect all SSH and SFTP sessions (best-effort; prevents orphaned connections)
-    try {
-      sshManager.destroyAll();
-    } catch {
-      // Best-effort cleanup
-    }
-    try {
-      sftpManager.destroyAll();
-    } catch {
-      // Best-effort cleanup
-    }
+    sessionGuard.closeAll();
 
     // 3. Every window drops the vault's data and shows the lock screen
     for (const win of BrowserWindow.getAllWindows()) {

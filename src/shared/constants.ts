@@ -59,6 +59,7 @@ export const IPC = {
   VAULT_LIST: 'vault:list',
   VAULT_SWITCH: 'vault:switch',
   VAULT_CURRENT: 'vault:current',
+  VAULT_SESSION_EPOCH: 'vault:session-epoch',
   VAULT_RENAME: 'vault:rename',
   VAULT_DELETE: 'vault:delete',
   VAULT_SHOW_IN_FOLDER: 'vault:show-in-folder',

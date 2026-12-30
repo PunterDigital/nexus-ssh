@@ -14,6 +14,7 @@ import { hostKeyPrompter } from './ssh/host-key';
 import { sftpManager } from './sftp/index';
 import { syncEngine } from './sync/engine';
 import { securityManager } from './security';
+import { sessionGuard } from './security/session-guard';
 import { getCSPHeader } from './security/csp';
 import { isInsideRoot, isPermissionAllowed } from './security/paths';
 import { setUpdaterWindow, startUpdateChecks } from './updater/index';
@@ -233,6 +234,7 @@ app.whenReady().then(async () => {
 
   // Register IPC handlers (must happen before windows send invoke calls)
   setupIPC();
+  sessionGuard.init();
 
   // Create the main window
   createWindow();
