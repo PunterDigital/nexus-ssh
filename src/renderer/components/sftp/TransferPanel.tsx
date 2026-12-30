@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { TransferItem } from '../../../shared/types';
+import { visibleText } from '../../../shared/control-chars';
 import { useSFTPStore } from '../../stores/sftp-store';
 import { Icon } from '../common/Icon';
 import { Button, IconButton, cx } from '../ui';
@@ -62,7 +63,7 @@ const TransferRow: React.FC<{ transfer: TransferItem }> = ({ transfer }) => {
         : 0;
   const isUpload = transfer.direction === 'upload';
   const fullPath = isUpload ? transfer.localPath : transfer.remotePath;
-  const filename = fullPath.split(/[\\/]/).pop() || fullPath;
+  const filename = visibleText(fullPath.split(/[\\/]/).pop() || fullPath);
   const running = transfer.status === 'active' || transfer.status === 'paused';
 
   // Transfer speed: exponential moving average over sampled deltas.
@@ -118,7 +119,7 @@ const TransferRow: React.FC<{ transfer: TransferItem }> = ({ transfer }) => {
         <span className="sr-only">{isUpload ? 'Upload' : 'Download'}</span>
       </span>
 
-      <span className="min-w-0 flex-1 truncate font-code text-fg" title={fullPath}>
+      <span className="min-w-0 flex-1 truncate font-code text-fg" title={visibleText(fullPath)}>
         {filename}
       </span>
 

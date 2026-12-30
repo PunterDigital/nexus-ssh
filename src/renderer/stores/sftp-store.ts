@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { SFTPDownloadResult, SFTPEntry, TransferItem } from '../../shared/types';
+import { visibleText } from '../../shared/control-chars';
 import { useUIStore } from './ui-store';
 
 // ============================================================
@@ -392,7 +393,7 @@ export const useSFTPStore = create<SFTPState & SFTPActions>()((set, get) => ({
     // the renderer only says which folder.
     let answerForRest: DownloadConflictAnswer['action'] | null = null;
     for (const [index, remoteFilePath] of remotePaths.entries()) {
-      const shownName = remoteFilePath.split('/').pop() || remoteFilePath;
+      const shownName = visibleText(remoteFilePath.split('/').pop() || remoteFilePath);
       try {
         let result = (await window.nexus.sftp.download(
           activeSessionId,

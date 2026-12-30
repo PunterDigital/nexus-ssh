@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
+import { visibleText } from '../../../shared/control-chars';
 import { IconButton, Input, cx } from '../ui';
 
 // ============================================================
@@ -185,7 +186,7 @@ export const BreadcrumbPath: React.FC<BreadcrumbPathProps> = ({
                     <button
                       type="button"
                       aria-current={last ? 'location' : undefined}
-                      title={seg.path === '__drives__' ? 'This PC' : seg.path}
+                      title={seg.path === '__drives__' ? 'This PC' : visibleText(seg.path)}
                       onClick={(e) => {
                         e.stopPropagation();
                         onNavigate(seg.path);
@@ -195,7 +196,7 @@ export const BreadcrumbPath: React.FC<BreadcrumbPathProps> = ({
                         last ? 'font-semibold text-fg' : 'text-fg-secondary'
                       )}
                     >
-                      {seg.label}
+                      {visibleText(seg.label)}
                     </button>
                   ) : (
                     <button
