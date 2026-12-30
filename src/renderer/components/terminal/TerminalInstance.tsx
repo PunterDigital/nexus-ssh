@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useCallback } from 'react';
+import React, { useRef, useEffect, useCallback, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { FitAddon } from '@xterm/addon-fit';
@@ -17,6 +17,8 @@ import {
 } from '../../lib/terminal-options';
 import { installCanvasFontFix } from '../../lib/canvas-font-fix';
 import { createResizeSender, type ResizeSender } from '../../lib/resize-sender';
+import { preparePaste } from '../../lib/terminal-paste';
+import { PasteConfirmDialog } from './PasteConfirmDialog';
 
 // ============================================================
 // TerminalInstance — wraps a single xterm.js Terminal
@@ -65,6 +67,8 @@ export const TerminalInstance: React.FC<TerminalInstanceProps> = ({
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   // One ssh:resize per 100 ms at most while the window is dragged (#5663).
   const resizeSenderRef = useRef<ResizeSender | null>(null);
+  // Text with line breaks waiting for a yes, because the shell would run it at once (#7452).
+  const [pendingPaste, setPendingPaste] = useState<string | null>(null);
 
   // Apply terminal settings to the open terminal and refit: a new font size changes cols/rows.
   const applyPrefs = useCallback(
@@ -172,8 +176,25 @@ export const TerminalInstance: React.FC<TerminalInstanceProps> = ({
       window.nexus.ssh.write(sessionId, data);
     });
 
-    // Right-click to paste clipboard contents
+    // Every paste goes through here (#7452): control characters are removed, and text the shell
+    // would run at once is shown first.
     const container = containerRef.current;
+    const pasteText = (raw: string) => {
+      const { text, needsConfirmation } = preparePaste(raw, terminal.modes.bracketedPasteMode);
+      if (!text) return;
+      if (needsConfirmation) setPendingPaste(text);
+      else terminal.paste(text);
+    };
+
+    // Keyboard and menu paste: taken in the capture phase, before xterm's own paste listeners.
+    const handlePaste = (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      pasteText(e.clipboardData?.getData('text/plain') ?? '');
+    };
+    container.addEventListener('paste', handlePaste, true);
+
+    // Right-click to paste clipboard contents
     const handleContextMenu = async (e: MouseEvent) => {
       e.preventDefault();
       // If there's a selection in the terminal, copy it; otherwise paste.
@@ -189,9 +210,7 @@ export const TerminalInstance: React.FC<TerminalInstanceProps> = ({
       }
       try {
         const text = await navigator.clipboard.readText();
-        if (text) {
-          terminal.paste(text);
-        }
+        if (!disposed) pasteText(text);
       } catch {
         // Clipboard read failed — ignore (permissions, no content, etc.)
       }
@@ -216,6 +235,8 @@ export const TerminalInstance: React.FC<TerminalInstanceProps> = ({
     return () => {
       disposed = true;
       container.removeEventListener('contextmenu', handleContextMenu);
+      container.removeEventListener('paste', handlePaste, true);
+      setPendingPaste(null);
       dataDisposable.dispose();
       observer.disconnect();
       resizeSenderRef.current?.dispose();
@@ -280,10 +301,21 @@ export const TerminalInstance: React.FC<TerminalInstanceProps> = ({
   }, [isActive, sessionId]);
 
   return (
-    <div
-      ref={containerRef}
-      className="h-full w-full"
-      style={{ display: isActive ? 'block' : 'none' }}
-    />
+    <>
+      <div
+        ref={containerRef}
+        className="h-full w-full"
+        style={{ display: isActive ? 'block' : 'none' }}
+      />
+      <PasteConfirmDialog
+        text={pendingPaste}
+        onCancel={() => setPendingPaste(null)}
+        onPaste={() => {
+          if (pendingPaste !== null) terminalRef.current?.paste(pendingPaste);
+          setPendingPaste(null);
+          terminalRef.current?.focus();
+        }}
+      />
+    </>
   );
 };
