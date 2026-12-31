@@ -32,6 +32,11 @@ describe('safeLocalName', () => {
     ['NUL', '/evil\u0000.txt', /control characters/],
     ['a newline', '/evil\n.txt', /control characters/],
     ['DEL', '/evil\u007f.txt', /control characters/],
+    ['a C1 control', '/evil\u0085.txt', /control characters/],
+    ['a right-to-left override', '/invoice\u202etxt.exe', /direction/],
+    ['a direction isolate', '/a\u2066b.txt', /direction/],
+    ['a left-to-right mark', '/a\u200eb.txt', /direction/],
+    ['a right-to-left mark', '/a\u200fb.txt', /direction/],
     ['"."', '/srv/.', /folder reference/],
     ['".."', '/srv/..', /folder reference/],
     ['an empty name (trailing slash)', '/srv/', /empty/],
@@ -52,7 +57,7 @@ describe('safeLocalName', () => {
   }
 
   it('keeps control characters out of the error message', () => {
-    expect(() => safeLocalName('/a\nb')).toThrow('Refused to download "a?b"');
+    expect(() => safeLocalName('/a\nb')).toThrow('Refused to download "a[U+000A]b"');
   });
 
   it('allows names that merely contain reserved words or dots', () => {
@@ -64,6 +69,8 @@ describe('safeLocalName', () => {
       'a..b',
       '...hidden',
       'x.tar.gz',
+      'שלום.txt',
+      'مرحبا.txt',
     ]) {
       expect(unsafeNameReason(ok)).toBeNull();
     }

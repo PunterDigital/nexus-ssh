@@ -29,6 +29,11 @@ const PASSWORD = 'e2e-Correct-Horse-42!';
 /** On Windows this resolves from `inner` to `outerDir/escaped.cmd`. */
 const HOSTILE = 'sub\\..\\..\\escaped.cmd';
 const REPORT = 'report.txt';
+/** Names with a line break and with a text-direction character (#7460), and how they show. */
+const LINE_BREAK = 'notes\nmore.txt';
+const LINE_BREAK_SHOWN = 'notes[U+000A]more.txt';
+const DIRECTION = 'invoice\u202etxt.exe';
+const DIRECTION_SHOWN = 'invoice[U+202E]txt.exe';
 const executablePath = process.env.NEXUS_E2E_EXECUTABLE;
 
 let server: TestServer;
@@ -39,7 +44,11 @@ test.beforeAll(async () => {
   writeFileSync(path.join(remoteDir, REPORT), 'from the server');
   server = await startTestServer({
     root: remoteDir,
-    virtualFiles: { [HOSTILE]: Buffer.from('echo pwned\r\n') },
+    virtualFiles: {
+      [HOSTILE]: Buffer.from('echo pwned\r\n'),
+      [LINE_BREAK]: Buffer.from('x'),
+      [DIRECTION]: Buffer.from('x'),
+    },
   });
 });
 
@@ -146,4 +155,67 @@ test('SFTP downloads refuse unsafe names and ask before replacing a file', async
   await expect
     .poll(() => readdirSync(localDir).sort())
     .toEqual(['report (1).txt', REPORT]);
+
+  // 5. Characters that act instead of showing are written out in the list (#7460). A path with
+  // control characters isn't copied, and a name with direction characters isn't saved.
+  await page.evaluate(() => {
+    const w = window as unknown as { __copied: string[] };
+    w.__copied = [];
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      configurable: true,
+      value: async (text: string) => void w.__copied.push(text),
+    });
+  });
+  const copied = () =>
+    page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
+  const copyPath = async (name: string) => {
+    await remoteFile(page, name).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Copy path' }).click();
+  };
+  await copyPath(LINE_BREAK_SHOWN);
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Path not copied' })
+  ).toBeVisible();
+  expect(await copied()).toEqual([]);
+  await copyPath(REPORT);
+  await expect.poll(async () => (await copied()).length).toBe(1);
+  expect((await copied())[0]).toContain(REPORT);
+
+  await download(page, DIRECTION_SHOWN);
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'change the direction' })
+  ).toBeVisible();
+  expect(readdirSync(localDir).sort()).toEqual(['report (1).txt', REPORT]);
+
+  // 6. Dropping rows on the other pane uploads them; paths in drag data that no row of this app
+  // put there do nothing (#7466).
+  writeFileSync(path.join(localDir, 'kept.txt'), 'kept');
+  writeFileSync(path.join(localDir, 'dragged.txt'), 'dragged');
+  const localPane = page.getByRole('region', { name: 'Local files' });
+  await localPane.getByRole('button', { name: 'Refresh' }).click();
+  await expect(
+    localPane.getByRole('option', { name: 'dragged.txt', exact: true })
+  ).toBeVisible();
+  await page.evaluate((keptPath) => {
+    const type = 'application/x-nexus-sftp-local';
+    const remote = document.querySelector('section[aria-label="Remote files"]')!;
+    const row = document.querySelector('[role="option"][aria-label="dragged.txt"]')!;
+    const fire = (el: Element, name: string, dataTransfer: DataTransfer) =>
+      el.dispatchEvent(new DragEvent(name, { dataTransfer, bubbles: true, cancelable: true }));
+
+    const foreign = new DataTransfer();
+    foreign.setData(type, JSON.stringify([keptPath]));
+    fire(remote, 'drop', foreign);
+
+    const own = new DataTransfer();
+    fire(row, 'dragstart', own);
+    fire(remote, 'drop', foreign); // also not while one of our own rows is being dragged
+    fire(remote, 'drop', own);
+    fire(row, 'dragend', own);
+  }, path.join(localDir, 'kept.txt'));
+  const uploaded = path.join(remoteDir, 'dragged.txt');
+  await expect
+    .poll(() => existsSync(uploaded) && readFileSync(uploaded, 'utf8'))
+    .toBe('dragged');
+  expect(readdirSync(remoteDir).sort()).toEqual(['dragged.txt', REPORT]);
 });

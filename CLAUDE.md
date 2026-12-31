@@ -67,7 +67,18 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   method + (if typed) `src/renderer/types.d.ts`.
 - Preload listener helpers must return `() => void` cleanups (block body), or React effect typings break.
 - Production renderer is served from a loopback HTTP server (WebAuthn needs a localhost origin);
-  dev loads Vite on :5173.
+  dev loads Vite on :5173. The server (#7504, `security/renderer-server.ts`, unit-tested) takes one
+  port on both 127.0.0.1 and ::1 (another port if either is taken; only 127.0.0.1 without IPv6) and
+  sends a header with a start-up secret; `onHeadersReceived` drops responses on our origin without it.
+  `guardIpc` (`security/ipc-guard.ts`) wraps `ipcMain.handle` before any handler is registered, so
+  every handler refuses callers other than our page's top frame. Don't use `ipcMain.on`: it isn't
+  guarded (a unit test fails on it).
+- Pasting into a terminal (#7452): every paste goes through `preparePaste` (`lib/terminal-paste.ts`),
+  which removes control characters except tab and line breaks. With a line break and no bracketed
+  paste, `PasteConfirmDialog` shows the text first.
+- Remote names on screen go through `visibleText` (`shared/control-chars.ts`, #7460): control and
+  text-direction characters show as `[U+202E]`. Downloads refuse both; Copy path refuses control
+  characters. Drags between the panes carry only a random id, the paths stay in the SFTP store (#7466).
 - Host keys (TOFU): `src/main/ssh/host-key.ts`. Every interactive connection (terminal, SFTP tabs,
   which open their own `ssh:connect`, and the host form's Test Connection) passes
   `createHostVerifier(host, port).hostVerifier` to ssh2. It must use ssh2's **callback** form
