@@ -101,9 +101,11 @@ test('update checks: notify card, Later, manual check, the setting, and Restart 
   await expect(page.getByText(/Not available on macOS/)).toBeVisible();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
-  await expect
-    .poll(() => JSON.parse(readFileSync(path.join(userDataDir, 'app-settings.json'), 'utf8')).checkForUpdates)
-    .toBe(false);
+  // The switch changes before main has written the file, so retry until it is there and complete.
+  await expect(() => {
+    const saved = readFileSync(path.join(userDataDir, 'app-settings.json'), 'utf8');
+    expect(JSON.parse(saved).checkForUpdates).toBe(false);
+  }).toPass({ timeout: 10_000 });
 
   // Windows flow: once electron-updater has downloaded, the card offers a restart. With nothing
   // really downloaded the main process refuses, which proves the button reaches it.
