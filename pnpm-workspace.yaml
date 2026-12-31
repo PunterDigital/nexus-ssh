@@ -7,6 +7,10 @@ allowBuilds:
   esbuild: true
   ssh2: true
 
+# A new package version waits a week (in minutes) before pnpm takes it into the lockfile. For a named
+# security fix, add only that one under minimumReleaseAgeExclude: ['<package>@<version>'].
+minimumReleaseAge: 10080
+
 overrides:
   # sqlcipher still pins node-pre-gyp 1.x, which drags in tar 6 and an old brace-expansion
   # (high/critical advisories). 2.x keeps the same find()/install API.

@@ -440,6 +440,11 @@ only), so Dependabot ignores its majors (#3271). Replacing it means a vault-form
   runner). To bring it back: the commented matrix entry in `ci.yml`, plus the required check
   "E2E + package (<os>)" on `main`. Until then nothing in CI tests the Mac build: run the E2E
   suite and `electron-builder --mac` on the Mac for changes that touch it.
+- Rules for the pipelines (#7483), checked by `tests/unit/release-pipeline.test.ts`: every action pinned to a full
+  commit with its version behind it (Dependabot updates both); checkout never keeps its token; in `release.yml` only
+  the two publish jobs can write, and they run no packages; `scripts/check-sqlcipher.mjs` compares the downloaded
+  SQLCipher files with the SHA-256 in it right after every install (another sqlcipher version needs new hashes);
+  new package versions wait 7 days (`minimumReleaseAge`; named security fix: `minimumReleaseAgeExclude`).
 - `release.yml`: on `v*` tag (must equal `package.json` version) builds the Windows NSIS `.exe`, then creates
   the GitHub Release with `latest.yml` for electron-updater. **The macOS `.dmg` files (x64 + arm64) are built
   on the Mac** (Shay, Dec 24): on the merged release commit, `scripts/release-mac.sh build` (builds, checks,
