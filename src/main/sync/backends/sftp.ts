@@ -6,7 +6,6 @@ import { Client } from 'ssh2';
 import type { SFTPWrapper } from 'ssh2';
 import type { SyncBackend, BackendConfig, FileMetadata, SyncConnectOptions } from '../types';
 import { createHostVerifier, createPinnedHostVerifier } from '../../ssh/host-key';
-import { HostKeyChangedError } from '../errors';
 import { withStallLimit } from '../time-limit';
 import { joinRemote, locateRemote, normaliseRemoteDir, remoteDirChain } from './remote-dir';
 
@@ -51,7 +50,7 @@ export class SFTPSyncBackend implements SyncBackend {
     const hostKeyError = (): Error | null => {
       const where = `${host}:${port}`;
       if (pinned?.failure === 'changed') {
-        return new HostKeyChangedError(
+        return new Error(
           `The SFTP server's host key for ${where} has changed, so vault sync stopped. ` +
             'If you expect the change, use Test Connection in Settings → Vault Sync to review and trust the new key.'
         );

@@ -74,6 +74,54 @@ describe('PinStore', () => {
     await expect(store.unlock(VAULT, '1234')).rejects.toThrow(/not set up/);
   });
 
+  it('keeps the limit when tries arrive at the same time', async () => {
+    const { store } = await storeWithPin();
+    const pins = [...Array.from({ length: 30 }, (_, i) => String(5000 + i)), '1234'];
+    const results = await Promise.allSettled(pins.map((pin) => store.unlock(VAULT, pin)));
+    // The right PIN came after more than five wrong ones, so it opens nothing.
+    expect(results.filter((r) => r.status === 'fulfilled')).toEqual([]);
+    const messages = results.map((r) => (r as PromiseRejectedResult).reason.message as string);
+    expect(messages.filter((m) => m.startsWith('Wrong PIN.'))).toHaveLength(PIN_MAX_ATTEMPTS - 1);
+    expect(messages[PIN_MAX_ATTEMPTS - 1]).toMatch(/Too many wrong PINs/);
+    expect(messages.slice(PIN_MAX_ATTEMPTS).every((m) => /not set up/.test(m))).toBe(true);
+    expect(store.status(VAULT)).toEqual({ enabled: false, attemptsLeft: 0 });
+  });
+
+  it('a right PIN within the limit still opens the vault when sent together with wrong ones', async () => {
+    const { store, dbKey } = await storeWithPin();
+    const [a, b, right] = await Promise.allSettled(
+      ['9999', '8888', '1234'].map((pin) => store.unlock(VAULT, pin)),
+    );
+    expect([a.status, b.status]).toEqual(['rejected', 'rejected']);
+    expect(right.status === 'fulfilled' && right.value.dbKey.equals(dbKey)).toBe(true);
+    expect(store.status(VAULT).attemptsLeft).toBe(PIN_MAX_ATTEMPTS);
+  });
+
+  it('counts a try as soon as it starts, before the key derivation is done', async () => {
+    const { store } = await storeWithPin();
+    const attempt = store.unlock(VAULT, '9999').catch(() => {});
+    await Promise.resolve();
+    expect(store.status(VAULT).attemptsLeft).toBe(PIN_MAX_ATTEMPTS - 1);
+    await attempt;
+    expect(store.status(VAULT).attemptsLeft).toBe(PIN_MAX_ATTEMPTS - 1);
+  });
+
+  it('a try that is running when the PIN is turned off gets nothing', async () => {
+    const { store } = await storeWithPin();
+    const attempt = store.unlock(VAULT, '1234');
+    await Promise.resolve();
+    store.clear(VAULT);
+    await expect(attempt).rejects.toThrow(/not set up/);
+  });
+
+  it('a rename while tries are running does not bring the PIN back after the last one', async () => {
+    const { store } = await storeWithPin();
+    const tries = Array.from({ length: PIN_MAX_ATTEMPTS }, () => store.unlock(VAULT, '9999'));
+    store.rename(VAULT, '/vaults/Client.db');
+    await Promise.allSettled(tries);
+    expect(store.status('/vaults/Client.db').enabled).toBe(false);
+  });
+
   it('resets the count after a right PIN', async () => {
     const { store } = await storeWithPin();
     await wrongPin(store);

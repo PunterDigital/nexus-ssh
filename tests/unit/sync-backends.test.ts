@@ -76,6 +76,7 @@ describe('FTP sync backend', () => {
       username: creds.username,
       password,
       remotePath,
+      ftpTls: false,
     });
     return backend;
   };
@@ -157,12 +158,26 @@ describe('FTP sync backend', () => {
     }
   });
 
-  it('uses plain FTP only when the config says so (configs from before #5611 have no ftpTls)', async () => {
+  it('uses plain FTP when the user chose it', async () => {
     server.commands.length = 0;
     const backend = await connect();
     await backend.disconnect();
     expect(server.commands).not.toContain('AUTH');
     expect(server.commands).toContain('PASS');
+  });
+
+  it('sends nothing while the config has no choice between FTPS and plain FTP (#7492)', async () => {
+    server.commands.length = 0;
+    await expect(
+      new FTPSyncBackend().connect({
+        type: 'ftp',
+        host: '127.0.0.1',
+        port: server.port,
+        username: creds.username,
+        password: creds.password,
+      })
+    ).rejects.toThrow(/Turn on FTPS, or confirm plain FTP/);
+    expect(server.commands).toEqual([]);
   });
 
   it('with FTPS on, asks for TLS first and never falls back to plain FTP (#5611)', async () => {
@@ -250,6 +265,23 @@ describe('S3 sync backend', () => {
     } finally {
       await backend.disconnect();
     }
+  });
+
+  it('needs https, or a confirmed http address, for another computer (#7492)', async () => {
+    const config = {
+      type: 's3' as const,
+      bucket: 'nexus-test',
+      endpoint: 'http://minio.example.com:9000',
+      accessKeyId: 'test-access-key',
+      secretAccessKey: 'test-secret-key',
+    };
+    const backend = new S3SyncBackend();
+    await expect(backend.connect(config)).rejects.toThrow(/Use an https:\/\/ address, or confirm http/);
+    expect(await backend.testConnection()).toBe(false);
+    // Building the client opens no connection.
+    await backend.connect({ ...config, allowHttp: true });
+    await backend.connect({ ...config, endpoint: 'https://minio.example.com' });
+    await backend.disconnect();
   });
 
   it('reports a missing object as null', async () => {

@@ -1,8 +1,9 @@
 import React from 'react';
 import { FolderOpen, TriangleAlert } from 'lucide-react';
-import { Button, Field, Input, PasswordInput, Select, Switch } from '../ui';
+import { Button, Checkbox, Field, Input, PasswordInput, Select, Switch } from '../ui';
 import { Icon } from '../common/Icon';
 import type { BackendConfig, SyncBackendType } from '../../../shared/types';
+import { isRemoteHttp } from '../../../shared/sync-safety';
 
 // ============================================================
 // SyncBackendForm — the connection fields of the chosen sync backend (design system: #2367)
@@ -128,6 +129,21 @@ export const SyncBackendForm: React.FC<SyncBackendFormProps> = ({
               network can read or replace them. Turn on FTPS unless the server can't do TLS.
             </p>
           )}
+          {typeof config.ftpTls !== 'boolean' && (
+            <div role="group" aria-label="Sync is paused" className="flex flex-col gap-2">
+              <p className="text-body-sm text-fg-secondary">
+                Sync is paused for this connection until you choose one of these and save it.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => update({ ftpTls: true })}>
+                  Turn on FTPS
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => update({ ftpTls: false })}>
+                  Use plain FTP
+                </Button>
+              </div>
+            </div>
+          )}
 
           <Field label="Username" required>
             <Input
@@ -225,9 +241,25 @@ export const SyncBackendForm: React.FC<SyncBackendFormProps> = ({
               placeholder="https://s3.example.com"
               spellCheck={false}
               value={config.endpoint || ''}
-              onChange={(e) => update({ endpoint: e.target.value })}
+              // The choice for http belongs to the address it was made for.
+              onChange={(e) => update({ endpoint: e.target.value, allowHttp: undefined })}
             />
           </Field>
+          {isRemoteHttp(config.endpoint) && (
+            <>
+              <p role="note" className="flex items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-body-sm text-fg">
+                <Icon icon={TriangleAlert} className="mt-0.5 text-warning" />
+                This http address sends the encrypted vault file unprotected, so anyone on the
+                network can read or replace it. Use https:// if the server has it.
+              </p>
+              <Checkbox
+                label="Use http anyway"
+                description="Sync stays paused for this address until this is on."
+                checked={config.allowHttp === true}
+                onChange={(e) => update({ allowHttp: e.target.checked || undefined })}
+              />
+            </>
+          )}
         </div>
       );
 

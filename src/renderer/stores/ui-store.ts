@@ -9,6 +9,9 @@ import { SIDEBAR_DEFAULT_WIDTH, clampSidebarWidth } from '../components/shell/la
 
 export type ViewType = 'connections' | 'terminal' | 'sftp' | 'keychain' | 'snippets' | 'settings';
 
+/** A Settings section that something outside Settings links to. */
+export type LinkedSettingsSection = 'sync';
+
 export interface ModalState {
   type: string;
   data?: unknown;
@@ -18,6 +21,8 @@ export interface UIState {
   sidebarWidth: number;
   sidebarCollapsed: boolean;
   currentView: ViewType;
+  /** The section Settings opens on (null: its first one). */
+  settingsSection: LinkedSettingsSection | null;
   lockScreenVisible: boolean;
   /** "Switch vault" was chosen; SwitchVaultHost confirms (if sessions are open) and switches. */
   vaultSwitchRequested: boolean;
@@ -48,6 +53,8 @@ export interface UIActions {
 
   // Views
   setView: (view: ViewType) => void;
+  /** Show Settings on one section. */
+  openSettings: (section: LinkedSettingsSection) => void;
 
   // Lock screen
   setLockScreenVisible: (visible: boolean) => void;
@@ -85,6 +92,7 @@ const initialState: UIState = {
   sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   sidebarCollapsed: false,
   currentView: 'connections',
+  settingsSection: null,
   lockScreenVisible: true,
   vaultSwitchRequested: false,
   vaultPickerRequested: false,
@@ -130,7 +138,9 @@ export const useUIStore = create<UIState & UIActions>()((set, get) => ({
 
   // ── Views ──────────────────────────────────────────────────
 
-  setView: (view) => set({ currentView: view }),
+  setView: (view) => set({ currentView: view, settingsSection: null }),
+
+  openSettings: (section) => set({ currentView: 'settings', settingsSection: section }),
 
   // ── Lock screen ────────────────────────────────────────────
 

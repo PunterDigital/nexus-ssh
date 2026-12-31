@@ -45,7 +45,6 @@ vi.mock('../../src/main/vault/crud', () => ({
 
 const { hostKeyPrompter } = await import('../../src/main/ssh/host-key');
 const { SFTPSyncBackend } = await import('../../src/main/sync/backends/sftp');
-const { HostKeyChangedError } = await import('../../src/main/sync/errors');
 const { IPC } = await import('../../src/shared/constants');
 
 let prompts: HostKeyPrompt[] = [];
@@ -161,8 +160,9 @@ describe('SFTP sync backend host-key checks', () => {
       ...k,
       public_key: generateEd25519KeyPair().public.split(' ')[1],
     }));
-    const err = await new SFTPSyncBackend().connect(config(), { knownHosts: changed }).catch((e) => e);
-    expect(err).toBeInstanceOf(HostKeyChangedError);
+    await expect(new SFTPSyncBackend().connect(config(), { knownHosts: changed })).rejects.toThrow(
+      /has changed/
+    );
     expect(prompts).toHaveLength(1);
   });
 

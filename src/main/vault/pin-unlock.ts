@@ -8,6 +8,8 @@
 //
 // Wrong PINs are counted here, in the main process. After PIN_MAX_ATTEMPTS wrong tries the
 // wrapped copy is thrown away, so PIN unlock is off for that vault until it is set up again.
+// Tries for one vault run one after another, and each is counted before the slow key derivation,
+// so the limit holds however many arrive at once (#7442).
 // No Electron imports: unit-tested in tests/unit/pin-unlock.test.ts.
 // ============================================================
 
@@ -50,6 +52,14 @@ interface Entry {
   key: Wrapped;
   password: Wrapped | null;
   failed: number;
+  /** The try that is running, and those waiting behind it: each one starts after the one before. */
+  queue: Promise<unknown>;
+  /** Thrown away (lockout, PIN changed or turned off): a try still waiting must not use it. */
+  gone: boolean;
+}
+
+function notSetUp(): PinUnlockError {
+  return new PinUnlockError('PIN unlock is not set up for this vault.', 0);
 }
 
 function vaultKey(vaultPath: string): string {
@@ -73,12 +83,16 @@ export class PinStore {
     try {
       const passwordBuf = password === null ? null : Buffer.from(password, 'utf-8');
       try {
-        this.entries.set(vaultKey(vaultPath), {
+        const entry: Entry = {
           salt,
           key: wrapKey(dbKey, pinKey),
           password: passwordBuf ? wrapKey(passwordBuf, pinKey) : null,
           failed: 0,
-        });
+          queue: Promise.resolve(),
+          gone: false,
+        };
+        this.forget(this.entries.get(vaultKey(vaultPath)));
+        this.entries.set(vaultKey(vaultPath), entry);
       } finally {
         if (passwordBuf) zeroBuffer(passwordBuf);
       }
@@ -100,23 +114,39 @@ export class PinStore {
    * with the attempts left; the last one turns PIN unlock off for the vault.
    */
   async unlock(vaultPath: string, pin: string): Promise<PinSecrets> {
-    const id = vaultKey(vaultPath);
-    const entry = this.entries.get(id);
-    if (!entry) {
-      throw new PinUnlockError('PIN unlock is not set up for this vault.', 0);
-    }
-    await initSodium();
+    const entry = this.entries.get(vaultKey(vaultPath));
+    if (!entry) throw notSetUp();
+    const attempt = entry.queue.then(() => this.tryPin(entry, pin));
+    entry.queue = attempt.catch(() => {});
+    return attempt;
+  }
 
-    const pinKey = await derivePinKey(pin, entry.salt);
+  /** One try. Only ever runs alone for its entry (see `queue`). */
+  private async tryPin(entry: Entry, pin: string): Promise<PinSecrets> {
+    if (entry.gone) throw notSetUp();
+    // Counted first, taken back when the PIN turns out to be right.
+    const failedBefore = entry.failed;
+    entry.failed++;
+
+    let pinKey: Buffer;
     try {
+      await initSodium();
+      pinKey = await derivePinKey(pin, entry.salt);
+    } catch (err) {
+      entry.failed = failedBefore; // the PIN was never checked
+      throw err;
+    }
+    try {
+      // The PIN was changed or turned off meanwhile.
+      if (entry.gone) throw notSetUp();
+
       let dbKey: Buffer;
       try {
         dbKey = unwrapKey(entry.key.ciphertext, entry.key.nonce, pinKey);
       } catch {
-        entry.failed++;
         const left = this.maxAttempts - entry.failed;
         if (left <= 0) {
-          this.entries.delete(id);
+          this.drop(entry);
           throw new PinUnlockError(
             'Too many wrong PINs. PIN unlock is off for this vault: choose another way to unlock.',
             0,
@@ -152,8 +182,17 @@ export class PinStore {
     this.entries.set(vaultKey(to), entry);
   }
 
+  /** Remove an entry wherever it is listed now (a rename may have moved it) and wipe it. */
+  private drop(entry: Entry): void {
+    for (const [id, listed] of this.entries) {
+      if (listed === entry) this.entries.delete(id);
+    }
+    this.forget(entry);
+  }
+
   private forget(entry: Entry | undefined): void {
     if (!entry) return;
+    entry.gone = true;
     zeroBuffer(entry.key.ciphertext);
     if (entry.password) zeroBuffer(entry.password.ciphertext);
   }

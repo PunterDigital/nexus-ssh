@@ -1,6 +1,17 @@
 import React, { useState, useEffect, useCallback, useId, useRef } from 'react';
-import { ArrowDown, ArrowUp, Check, CircleCheck, CircleX, LoaderCircle, PlugZap } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  CircleCheck,
+  CircleX,
+  LoaderCircle,
+  PlugZap,
+  Save,
+  TriangleAlert,
+} from 'lucide-react';
 import { SyncBackendForm } from './SyncBackendForm';
+import { ConfirmConnectionDialog } from './ConfirmConnectionDialog';
 import { SyncHistoryLog, type SyncEvent } from './SyncHistoryLog';
 import { useVaultStore } from '../../stores/vault-store';
 import { useUIStore } from '../../stores/ui-store';
@@ -9,13 +20,20 @@ import type { BackendConfig, SyncBackendType, SyncInterval, ConflictResolution }
 import { Icon } from '../common/Icon';
 import { Button, Card, Field, RadioGroup, Select, Switch } from '../ui';
 import type { RadioOption, SelectOption } from '../ui';
+import {
+  connectionWarnings,
+  sameConnection,
+  type ConnectionWarning,
+} from '../../lib/sync-connection';
 
 // ============================================================
 // SyncSettingsView — per-vault sync settings (design system: #2367)
 //
 // Embedded in Settings → Vault Sync. Four cards: Connection (backend, its fields, Test
 // Connection), Schedule (interval, sync on lock / launch, conflicts), Sync now (Push / Pull) and
-// History. Every change auto-saves (debounced); the line at the top says when it has.
+// History. The schedule auto-saves (debounced); the line at the top says when it has. The
+// connection is only saved with "Save connection" or after a successful Test Connection (#7499),
+// so a half-typed address is never used.
 // ============================================================
 
 const BACKEND_OPTIONS: Array<SelectOption & { value: SyncBackendType; description: string }> = [
@@ -78,8 +96,17 @@ export const SyncSettingsView: React.FC = () => {
   const addNotification = useUIStore((s) => s.addNotification);
 
   // Backend selection
-  const [selectedBackend, setSelectedBackend] = useState<SyncBackendType>('sftp');
+  // The connection as edited in the form, and as last saved.
   const [backendConfig, setBackendConfig] = useState<BackendConfig>({ type: 'sftp' });
+  const [savedConnection, setSavedConnection] = useState<BackendConfig>({ type: 'sftp' });
+  const selectedBackend = backendConfig.type;
+  const connectionDirty = !sameConnection(backendConfig, savedConnection);
+  const [savingConnection, setSavingConnection] = useState(false);
+  // What the user must confirm before saving or testing, and which of the two was asked for.
+  const [confirming, setConfirming] = useState<{
+    warnings: ConnectionWarning[];
+    proceed: () => void;
+  } | null>(null);
 
   // Connection test
   const [testing, setTesting] = useState(false);
@@ -102,6 +129,8 @@ export const SyncSettingsView: React.FC = () => {
   // Track whether initial load is complete so we don't auto-save on mount
   const loadedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The saved connection, for the auto-save of the other settings (which must not write the draft).
+  const savedConnectionRef = useRef<BackendConfig>({ type: 'sftp' });
 
   // Listen for sync status updates
   const handleSyncStatus = useCallback((status: unknown) => {
@@ -133,8 +162,13 @@ export const SyncSettingsView: React.FC = () => {
             conflictResolution?: ConflictResolution;
             history?: SyncEvent[];
           };
-          if (parsed.backendType) setSelectedBackend(parsed.backendType);
-          if (parsed.backendConfig) setBackendConfig(parsed.backendConfig);
+          const connection =
+            parsed.backendConfig ?? (parsed.backendType ? { type: parsed.backendType } : null);
+          if (connection) {
+            setBackendConfig(connection);
+            setSavedConnection(connection);
+            savedConnectionRef.current = connection;
+          }
           if (parsed.syncInterval !== undefined) setSyncInterval(parsed.syncInterval);
           if (parsed.syncOnLock !== undefined) setSyncOnLock(parsed.syncOnLock);
           if (parsed.syncOnLaunch !== undefined) setSyncOnLaunch(parsed.syncOnLaunch);
@@ -150,33 +184,34 @@ export const SyncSettingsView: React.FC = () => {
     })();
   }, []);
 
-  // Helper that actually writes the config to the backend
-  const saveConfig = useCallback(async () => {
-    try {
-      const saved = (await window.nexus.sync.configure({
-        backendType: selectedBackend,
-        backendConfig,
-        syncInterval,
-        syncOnLock,
-        syncOnLaunch,
-        conflictResolution,
-      })) as { warning: string | null } | null;
-      if (saved?.warning) addNotification('warning', saved.warning);
-      setSaveState('saved');
-      setTimeout(() => setSaveState('idle'), 1500);
-    } catch (err) {
-      setSaveState('idle');
-      addNotification('error', `Failed to save: ${(err as Error).message}`);
-    }
-  }, [
-    selectedBackend,
-    backendConfig,
-    syncInterval,
-    syncOnLock,
-    syncOnLaunch,
-    conflictResolution,
-    addNotification,
-  ]);
+  // Writes the settings with the saved connection, or with a new one the user chose to save.
+  const saveConfig = useCallback(
+    async (newConnection?: BackendConfig): Promise<boolean> => {
+      const connection = newConnection ?? savedConnectionRef.current;
+      try {
+        await window.nexus.sync.configure({
+          backendType: connection.type,
+          backendConfig: connection,
+          syncInterval,
+          syncOnLock,
+          syncOnLaunch,
+          conflictResolution,
+        });
+        if (newConnection) {
+          savedConnectionRef.current = newConnection;
+          setSavedConnection(newConnection);
+        }
+        setSaveState('saved');
+        setTimeout(() => setSaveState('idle'), 1500);
+        return true;
+      } catch (err) {
+        setSaveState('idle');
+        addNotification('error', `Failed to save: ${(err as Error).message}`);
+        return false;
+      }
+    },
+    [syncInterval, syncOnLock, syncOnLaunch, conflictResolution, addNotification]
+  );
 
   // The latest saveConfig, for the unmount flush below.
   const saveConfigRef = useRef(saveConfig);
@@ -184,7 +219,13 @@ export const SyncSettingsView: React.FC = () => {
     saveConfigRef.current = saveConfig;
   }, [saveConfig]);
 
-  // Debounced auto-save whenever any setting changes
+  // Leaving with an unsaved connection: it isn't saved, and says so.
+  const connectionDirtyRef = useRef(false);
+  useEffect(() => {
+    connectionDirtyRef.current = connectionDirty;
+  }, [connectionDirty]);
+
+  // Debounced auto-save whenever a schedule setting changes
   useEffect(() => {
     if (!loadedRef.current) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
@@ -192,7 +233,7 @@ export const SyncSettingsView: React.FC = () => {
     setSaveState('saving');
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
-      saveConfig();
+      void saveConfig();
     }, 400);
   }, [saveConfig]);
 
@@ -205,25 +246,63 @@ export const SyncSettingsView: React.FC = () => {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
         // Fire and forget — can't await in cleanup
-        saveConfigRef.current();
+        void saveConfigRef.current();
+      }
+      if (connectionDirtyRef.current) {
+        useUIStore
+          .getState()
+          .addNotification(
+            'warning',
+            "Your changes to the sync connection weren't saved. Sync keeps using the saved one."
+          );
       }
     };
   }, []);
 
-  const handleBackendChange = (type: SyncBackendType) => {
-    setSelectedBackend(type);
-    // A new FTP config starts on FTPS; plain FTP is an explicit choice (#5611).
-    setBackendConfig(type === 'ftp' ? { type, ftpTls: true } : { type });
+  const editConnection = (config: BackendConfig) => {
+    setBackendConfig(config);
+    // The last test was of other settings.
     setTestResult(null);
+    setTestError(null);
   };
 
-  const handleTestConnection = async () => {
+  const handleBackendChange = (type: SyncBackendType) => {
+    if (type === savedConnection.type) {
+      editConnection(savedConnection);
+      return;
+    }
+    // A new FTP config starts on FTPS; plain FTP is an explicit choice (#5611).
+    editConnection(type === 'ftp' ? { type, ftpTls: true } : { type });
+  };
+
+  /** Ask first when the saved password would go to another server or encryption is turned off. */
+  const askFirst = (proceed: () => void) => {
+    const warnings = connectionWarnings(savedConnection, backendConfig);
+    if (warnings.length > 0) setConfirming({ warnings, proceed });
+    else proceed();
+  };
+
+  const saveConnection = async (connection: BackendConfig) => {
+    setSavingConnection(true);
+    // This writes the schedule too, so a waiting auto-save has nothing left to do.
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    await saveConfig(connection);
+    setSavingConnection(false);
+  };
+
+  const testConnection = async (connection: BackendConfig) => {
     setTesting(true);
     setTestResult(null);
     setTestError(null);
     try {
-      const result = await window.nexus.sync.testConnection(backendConfig);
+      const result = await window.nexus.sync.testConnection(connection);
       setTestResult(result ? 'success' : 'fail');
+      if (result && !sameConnection(connection, savedConnectionRef.current)) {
+        await saveConnection(connection);
+      }
     } catch (err) {
       setTestResult('fail');
       // e.g. a rejected or changed SFTP host key: say why, not just "failed".
@@ -237,8 +316,7 @@ export const SyncSettingsView: React.FC = () => {
     setSyncing(true);
     setManualDirection(direction);
     try {
-      // An edit made in the last 400 ms is still waiting to be saved: save it first, or the
-      // sync would run with the previous backend settings.
+      // An edit made in the last 400 ms is still waiting to be saved: save it first.
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -279,7 +357,7 @@ export const SyncSettingsView: React.FC = () => {
             Saved
           </span>
         )}
-        {saveState === 'idle' && <span>Changes save automatically</span>}
+        {saveState === 'idle' && <span>The schedule saves automatically</span>}
       </div>
 
       <Card title="Connection" description="Where this vault's encrypted copy is stored.">
@@ -295,13 +373,33 @@ export const SyncSettingsView: React.FC = () => {
           <SyncBackendForm
             backendType={selectedBackend}
             config={backendConfig}
-            onChange={setBackendConfig}
+            onChange={editConnection}
             sshKeys={sshKeyList}
           />
 
           <div className="flex flex-col gap-3 border-t border-line pt-4">
-            <div>
-              <Button icon={PlugZap} loading={testing} onClick={handleTestConnection}>
+            {connectionDirty && (
+              <p role="note" className="flex items-start gap-2 text-body-sm text-fg-secondary">
+                <Icon icon={TriangleAlert} size={14} className="mt-0.5 text-warning" />
+                Unsaved changes. Sync keeps using the saved connection until you save this one. A
+                successful test saves it too.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                icon={Save}
+                loading={savingConnection}
+                disabled={!connectionDirty || testing}
+                onClick={() => askFirst(() => void saveConnection(backendConfig))}
+              >
+                Save connection
+              </Button>
+              <Button
+                icon={PlugZap}
+                loading={testing}
+                onClick={() => askFirst(() => void testConnection(backendConfig))}
+              >
                 Test Connection
               </Button>
             </div>
@@ -365,7 +463,7 @@ export const SyncSettingsView: React.FC = () => {
             variant="primary"
             icon={ArrowUp}
             loading={manualDirection === 'push'}
-            disabled={syncing}
+            disabled={syncing || connectionDirty}
             onClick={() => handleSyncNow('push')}
           >
             Push
@@ -373,7 +471,7 @@ export const SyncSettingsView: React.FC = () => {
           <Button
             icon={ArrowDown}
             loading={manualDirection === 'pull'}
-            disabled={syncing}
+            disabled={syncing || connectionDirty}
             onClick={() => handleSyncNow('pull')}
           >
             Pull
@@ -385,6 +483,7 @@ export const SyncSettingsView: React.FC = () => {
                 Syncing...
               </>
             )}
+            {!syncing && connectionDirty && 'Save the connection first.'}
           </span>
         </div>
       </Card>
@@ -394,6 +493,15 @@ export const SyncSettingsView: React.FC = () => {
           <SyncHistoryLog events={syncHistory} />
         </div>
       </Card>
+
+      <ConfirmConnectionDialog
+        warnings={confirming?.warnings ?? null}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          confirming?.proceed();
+        }}
+      />
     </div>
   );
 };
