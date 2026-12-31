@@ -106,6 +106,20 @@ test('sync settings: configure a folder backend, settings persist, push shows in
   await expect(page.getByText('Sync to a local or network-mounted directory.')).toBeVisible();
   await c.directory.fill(syncDir);
 
+  // The folder isn't used until it is saved: nothing stored yet, and no push or pull
+  await expect(page.getByText('Save the connection first.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Push', exact: true })).toBeDisabled();
+  expect(
+    await page.evaluate(
+      async () =>
+        (
+          (await window.nexus.sync.getConfig()) as {
+            backendConfig?: { directoryPath?: string };
+          } | null
+        )?.backendConfig?.directoryPath ?? null
+    )
+  ).toBeNull();
+
   // Schedule: every 15 minutes, no sync at launch, remote wins conflicts
   await c.interval.selectOption({ label: 'Every 15 minutes' });
   await c.onLaunch.click();
@@ -117,11 +131,11 @@ test('sync settings: configure a folder backend, settings persist, push shows in
   await expect(c.onLock).toHaveAttribute('aria-checked', 'true');
   await c.keepRemote.check();
 
-  // Test Connection writes a probe file into the folder
+  // Test Connection writes a probe file into the folder, and saves the connection
   await page.getByRole('button', { name: 'Test Connection' }).click();
   await expect(page.getByText('Connection successful')).toBeVisible({ timeout: 15_000 });
 
-  // Auto-save (debounced) holds the whole form
+  // What is stored holds the whole form
   await expect
     .poll(
       () =>
@@ -176,8 +190,18 @@ test('sync settings: configure a folder backend, settings persist, push shows in
   await openVaultSync(page);
   await expectSavedSettings(page);
 
-  // Push straight after an edit (inside the 400 ms auto-save delay) uses the edited folder.
+  // Leaving with an unsaved folder says so and keeps the saved one.
   await page.getByRole('textbox', { name: 'Directory path' }).fill(syncDir2);
+  await leaveSettings(page);
+  await expect(
+    page.getByRole('status').filter({ hasText: "changes to the sync connection weren't saved" })
+  ).toBeVisible();
+  await openVaultSync(page);
+  await expectSavedSettings(page);
+
+  // Save connection, then Push uses the new folder.
+  await page.getByRole('textbox', { name: 'Directory path' }).fill(syncDir2);
+  await page.getByRole('button', { name: 'Save connection' }).click();
   await page.getByRole('button', { name: 'Push', exact: true }).click();
   await expect(
     page.getByRole('status').filter({ hasText: 'Sync push completed' })
@@ -254,6 +278,26 @@ test('sync settings fit the minimum window and a 4K one for every backend', asyn
   await page.getByRole('button', { name: 'Test Connection' }).click();
   await expect(page.getByText(/Connection failed/)).toBeVisible({ timeout: 70_000 });
   await expectSyncFormFits(page, 'sftp with an error at 900x600');
+
+  // Another server while a password is saved: asked before saving, and Cancel saves nothing
+  const savedHost = () =>
+    page.evaluate(
+      async () =>
+        ((await window.nexus.sync.getConfig()) as { backendConfig: { host?: string } })
+          .backendConfig.host
+    );
+  await page.getByPlaceholder('Password (optional if using key)').fill('sync-pass-7499');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  await expect.poll(savedHost).toBe('127.0.0.1');
+  await page.getByPlaceholder('server.example.com').fill('127.0.0.2');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Use this connection?' });
+  await expect(confirm).toContainText('Your saved password will be sent to the new server');
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  expect(await savedHost()).toBe('127.0.0.1');
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  await confirm.getByRole('button', { name: 'Use this connection' }).click();
+  await expect.poll(savedHost).toBe('127.0.0.2');
 
   // 4K (viewport emulation can't be undone, so it's last)
   await page.setViewportSize({ width: 3840, height: 2160 });

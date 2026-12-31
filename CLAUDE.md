@@ -99,8 +99,11 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   answers the host-key prompt with `respondHostKey`, since the lock screen has no prompt host).
   Vault rename/delete (`vault/manage.ts`) move/trash the `.db.bak` / `.db.salt.bak` too.
 - FTP sync: `BackendConfig.ftpTls` = explicit FTPS, certificate checked by Node's TLS (a
-  self-signed one is refused). A newly chosen FTP backend starts with it on; configs saved before
-  #5611 have no value and stay plain, and the form shows a warning while it's off. The FTP test
+  self-signed one is refused). A newly chosen FTP backend starts with it on; `false` is plain FTP,
+  confirmed by the user. Configs saved before #5611 have no value: `shared/sync-safety.ts` (#7492)
+  makes the backend refuse before it sends anything, and `SyncSafetyNotice` (a bar under the
+  header, not in Settings) says sync is paused. The same for S3 with an http endpoint on another
+  computer, until `allowHttp` is set. The FTP test
   fixture records command verbs and can refuse or fake `AUTH TLS` (`authTls`).
 - `addNotification(type, message)` (ui-store) shows a toast via `ToastHost` (portal, z-[150]:
   above dialogs, below the host-key prompt), auto-removed after 5 s. Errors are `role="alert"`,
@@ -155,7 +158,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   `PinSetupDialog`) for the open vault. Main (`src/main/vault/pin-unlock.ts`, no Electron imports,
   unit-tested; `ipc/pin-handlers.ts`) wraps the vault key *and* the master password (so a sync pull
   can still reopen the vault) with an Argon2id PIN key, **in memory only**: a restart forgets every
-  PIN. Wrong PINs are counted in main; the 5th (`PIN_MAX_ATTEMPTS`) drops the PIN. The lock screen
+  PIN. Wrong PINs are counted in main; the 5th (`PIN_MAX_ATTEMPTS`) drops the PIN.
+  Tries for one vault queue up and are counted before the key derivation (#7442), so the limit
+  also holds for tries sent together. The lock screen
   opens on PIN when `pin:status` says enabled; "Use another method" / a lockout shows the method
   picker (PIN, Master Password unless passwordless, Hardware Key if registered). Changing the
   password, deleting the vault or a key that no longer opens the file clears the PIN; rename keeps it.
@@ -175,7 +180,13 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   Cards, and stacks controls under labels in narrow containers (`@container`). The theme picker is a
   `radiogroup` of `ThemeCard` radios (roving tabindex); its preview sets the theme's palette as
   `--preview-*` custom properties (the one inline style: theme colours are data).
-  `SyncSettingsView` auto-saves 400 ms after an edit; Push/Pull/unmount flush a pending save first.
+  `SyncSettingsView` auto-saves the schedule 400 ms after an edit; Push/Pull/unmount flush a pending
+  save first. The connection fields are a draft (#7499): only "Save connection" or a successful Test
+  Connection stores them, `sync:configure` never connects, Push/Pull are off while the draft is
+  unsaved, and `lib/sync-connection.ts` decides what `ConfirmConnectionDialog` asks first.
+  New master passwords (#7487) must be 6+ characters, rated Strong and not common:
+  `shared/password-strength.ts`, checked in the form and in main (create, change). Unlock never
+  checks; a weak one gets a toast. E2E passwords need a Strong rating too.
   Keychain: `KeychainView` list + per-key Menu, delete via a Dialog.
 - SFTP (#2367 part 2): `SFTPBrowser` splits two `FilePane`s with a keyboard-operable separator ("Resize
   file panes"); the split is the `--sftp-split` custom property set through a ref (no style prop).

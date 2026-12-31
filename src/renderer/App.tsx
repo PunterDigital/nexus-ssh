@@ -8,6 +8,7 @@ import { ConnectionStatus } from './components/terminal/ConnectionStatus';
 import { HostKeyPromptHost } from './components/terminal/HostKeyPromptHost';
 import { ToastHost } from './components/common/ToastHost';
 import { UpdateBanner } from './components/common/UpdateBanner';
+import { SyncSafetyNotice } from './components/sync/SyncSafetyNotice';
 
 // The heavy views load on first use (#2357), so the start-up chunk holds only the shell, the lock
 // screen and the hosts view: xterm and its addons come with the terminal, and the SFTP browser,
@@ -185,6 +186,7 @@ export default function App(): React.ReactElement {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-surface font-ui text-fg">
       {/* Header: session tabs, lock, settings */}
       <AppHeader />
+      <SyncSafetyNotice />
 
       {/* Body: sidebar + main content. min-w-0 / min-h-0 let the main area shrink instead of
           pushing content off-screen. */}
