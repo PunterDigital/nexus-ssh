@@ -60,8 +60,8 @@ test('SFTP vault sync refuses an untrusted host key until Test Connection trusts
   await page.getByPlaceholder('username').fill(server.username);
   await page.getByPlaceholder('Password (optional if using key)').fill(server.password);
   await page.getByPlaceholder('/home/user/nexus-sync').fill('/backups/nexus');
-  // Push uses the stored config, which auto-saves after a debounce. Wait until it holds the
-  // whole form (the "Saved" label can be left over from an earlier field's save).
+  // Push uses the stored connection: save it and wait until it holds the whole form.
+  await page.getByRole('button', { name: 'Save connection' }).click();
   await expect
     .poll(
       () =>

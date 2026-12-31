@@ -9,6 +9,7 @@ import { IPC, VAULT_FILE_EXTENSION } from '../../shared/constants';
 import { vaultEngine } from '../vault/index';
 import { initSodium, deriveKey, generateSalt, zeroBuffer } from '../kdf';
 import { resolveVaultDir } from './fs-handlers';
+import { masterPasswordProblem } from '../../shared/password-strength';
 import * as crud from '../vault/crud';
 import { sshManager } from '../ssh';
 import { sftpManager } from '../sftp';
@@ -88,6 +89,9 @@ export function registerVaultHandlers(): void {
   // ── VAULT_CREATE ────────────────────────────────────────────
   ipcMain.handle(IPC.VAULT_CREATE, async (_event, password: string, name?: string) => {
     try {
+      const problem = masterPasswordProblem(password);
+      if (problem) throw new Error(problem);
+
       const dir = await getDefaultVaultDir();
       const base = sanitizeVaultFilename(name ?? 'vault');
 
@@ -211,6 +215,10 @@ export function registerVaultHandlers(): void {
         if (!currentPath) {
           throw new Error('Vault is not unlocked');
         }
+
+        // Only the new password is checked: a vault with a short one still opens (#7487).
+        const problem = masterPasswordProblem(newPassword);
+        if (problem) throw new Error(problem);
 
         // Lock the current vault first
         vaultEngine.lock();

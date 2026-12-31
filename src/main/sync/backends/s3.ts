@@ -13,6 +13,7 @@ import {
 } from '@aws-sdk/client-s3';
 import type { Readable } from 'stream';
 import type { SyncBackend, BackendConfig, FileMetadata } from '../types';
+import { syncSafetyProblem } from '../../../shared/sync-safety';
 
 export class S3SyncBackend implements SyncBackend {
   readonly type = 's3' as const;
@@ -27,6 +28,9 @@ export class S3SyncBackend implements SyncBackend {
     if (this.connected) {
       await this.disconnect();
     }
+
+    const problem = syncSafetyProblem(config);
+    if (problem) throw new Error(problem);
 
     if (!config.bucket) {
       throw new Error('S3 bucket name is required');

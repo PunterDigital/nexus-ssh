@@ -152,7 +152,8 @@ export interface BackendConfig {
   remotePath?: string;
   /**
    * FTP only: explicit FTPS (AUTH TLS, certificate checked). New FTP configs start with it on;
-   * configs saved before #5611 have no value and stay plain FTP, with a warning in the form.
+   * false is plain FTP, chosen by the user. Configs saved before #5611 have no value: sync waits
+   * until the user picks one (shared/sync-safety.ts, #7492).
    */
   ftpTls?: boolean;
   // S3
@@ -162,6 +163,8 @@ export interface BackendConfig {
   secretAccessKey?: string;
   prefix?: string;
   endpoint?: string;
+  /** S3 only: the user chose an http endpoint on another computer (#7492). */
+  allowHttp?: boolean;
   // Filesystem
   directoryPath?: string;
 }

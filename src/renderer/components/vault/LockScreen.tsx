@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useVaultStore, useUIStore } from '../../stores';
 import { APP_NAME } from '../../../shared/constants';
+import { masterPasswordProblem } from '../../../shared/password-strength';
 import { CreateVaultDialog } from './CreateVaultDialog';
 import { PinUnlockForm } from './PinUnlockForm';
 import { DeleteVaultDialog, RenameVaultDialog, vaultDisplayName } from './VaultPickerDialogs';
@@ -206,6 +207,14 @@ export function LockScreen(): React.ReactElement {
     if (!password.trim() || vaultLoading) return;
     try {
       await unlockVault(password, selectedVaultPath || undefined);
+      if (masterPasswordProblem(password)) {
+        useUIStore
+          .getState()
+          .addNotification(
+            'warning',
+            "This vault's master password is easy to guess. A longer one protects it better."
+          );
+      }
       await loadAll();
       setLockScreenVisible(false);
     } catch {

@@ -133,7 +133,9 @@ function clampInt(text: string, min: number, max: number, fallback: number): num
 }
 
 export const SettingsPanel: React.FC = () => {
-  const [activeSection, setActiveSection] = useState<SettingsSection>('general');
+  const [activeSection, setActiveSection] = useState<SettingsSection>(
+    () => useUIStore.getState().settingsSection ?? 'general',
+  );
   const [settings, setSettings] = useState<SettingsValues>(DEFAULT_SETTINGS);
   const theme = useUIStore((s) => s.theme);
   const setTheme = useUIStore((s) => s.setTheme);
