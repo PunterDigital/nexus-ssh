@@ -4,7 +4,7 @@
 
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/constants';
-import { vaultEngine } from '../vault/index';
+import { LockedWhileOpeningError, vaultEngine } from '../vault/index';
 import { pinStore } from '../vault/pin-unlock';
 import { zeroBuffer } from '../kdf';
 
@@ -71,6 +71,7 @@ export function registerPinHandlers(): void {
           wrongKeyMessage: 'This vault has changed since the PIN was set (new password or a sync pull).',
         });
       } catch (err: unknown) {
+        if (err instanceof LockedWhileOpeningError) throw err; // the PIN itself is fine (#7436)
         // The vault file no longer matches the key the PIN unlocks: the PIN is useless now.
         pinStore.clear(vaultPath);
         throw new Error(`${message(err)} PIN unlock is off: unlock another way and set it up again.`);

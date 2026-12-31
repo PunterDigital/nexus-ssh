@@ -36,6 +36,17 @@ class FakeVault {
   password: string | null = null;
   /** Make the next unlock fail, as if the swapped-in file were unreadable. */
   failNextUnlock = false;
+  /** Locks asked for by the user or the system. */
+  lockCount = 0;
+  /** Runs while the vault is closed for the swap / while it is being opened again. */
+  duringSwap: (() => void) | null = null;
+  duringUnlock: (() => void) | null = null;
+
+  requestLock(): void {
+    this.lockCount++;
+    this.openPath = null;
+    this.password = null;
+  }
 
   read(dbPath: string): FakeVaultFile {
     return JSON.parse(readFileSync(dbPath, 'utf8')) as FakeVaultFile;
@@ -53,8 +64,13 @@ class FakeVault {
       lock: () => {
         this.openPath = null;
         this.password = null;
+        this.duringSwap?.();
       },
+      lockRequests: () => this.lockCount,
       unlock: async (dbPath, password) => {
+        const mark = this.lockCount;
+        this.duringUnlock?.();
+        if (mark !== this.lockCount) throw new Error('locked while opening');
         if (this.failNextUnlock) {
           this.failNextUnlock = false;
           throw new Error('file is not a database');
@@ -164,6 +180,19 @@ describe('sync pull checks the download before replacing the vault', () => {
     expect(fake.openPath).toBe(dbPath);
     expect(leftovers()).toEqual([]);
   });
+
+  for (const when of ['duringSwap', 'duringUnlock'] as const) {
+    it(`leaves the vault locked when a lock comes in ${when} (#7436)`, async () => {
+      writeVault(remoteDb(), { generation: 3, hosts: ['remote-host'] });
+      writeFileSync(remoteSalt(), 'remote-salt');
+      fake[when] = () => fake.requestLock();
+      await syncEngine.pull(dbPath);
+      expect(fake.openPath).toBeNull();
+      expect(fake.password).toBeNull();
+      // The checked download is in place for the next unlock.
+      expect(localHosts()).toEqual(['remote-host']);
+    });
+  }
 
   it('refuses a vault encrypted with another password', async () => {
     writeVault(remoteDb(), { password: 'attacker', hosts: ['evil'] });

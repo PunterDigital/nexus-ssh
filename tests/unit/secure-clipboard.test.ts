@@ -45,6 +45,15 @@ describe('secure clipboard auto-clear', () => {
     expect(clipboardText).toBe('something the user copied');
   });
 
+  it('still counts as a copied secret while the clear is running, so a quit waits for it (#7438)', async () => {
+    await securityManager.copyToClipboardSecure('s3cret');
+    void securityManager.clearCopiedSecretNow();
+    expect(securityManager.hasCopiedSecret()).toBe(true);
+    await securityManager.clearCopiedSecretNow();
+    expect(clipboardText).toBe('');
+    expect(securityManager.hasCopiedSecret()).toBe(false);
+  });
+
   it('never clears when the timeout is 0 (disabled)', async () => {
     securityManager.setClipboardClearTimeout(0);
     await securityManager.copyToClipboardSecure('s3cret');

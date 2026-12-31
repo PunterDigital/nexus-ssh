@@ -9,6 +9,7 @@
  */
 
 import * as path from 'path';
+import { hasControlChars, hasDirectionChars, visibleText } from '../../shared/control-chars';
 
 /** Windows device names: refused with or without an extension ("CON", "nul.txt"). */
 const RESERVED =
@@ -27,7 +28,7 @@ const MAX_NAME_BYTES = 255;
 export function safeLocalName(remotePath: string): string {
   const name = remotePath.split('/').pop() ?? '';
   const reason = unsafeNameReason(name);
-  if (reason) throw new Error(`Refused to download "${printable(name)}": ${reason}.`);
+  if (reason) throw new Error(`Refused to download "${visibleText(name)}": ${reason}.`);
   return name;
 }
 
@@ -35,8 +36,9 @@ export function safeLocalName(remotePath: string): string {
 export function unsafeNameReason(name: string): string | null {
   if (name === '') return 'the name is empty';
   if (name === '.' || name === '..') return 'the name is a folder reference';
-  // eslint-disable-next-line no-control-regex
-  if (/[\x00-\x1f\x7f]/.test(name)) return 'the name contains control characters';
+  if (hasControlChars(name)) return 'the name contains control characters';
+  if (hasDirectionChars(name))
+    return 'the name contains hidden characters that change the direction it is shown in';
   if (FORBIDDEN_CHARS.test(name))
     return 'the name contains a path separator or a character Windows does not allow (\\ / : * ? " < > |)';
   if (/[. ]$/.test(name)) return 'the name ends with a dot or a space';
@@ -55,7 +57,7 @@ export function resolveInside(dir: string, name: string): string {
   const prefix = base.endsWith(path.sep) ? base : base + path.sep;
   if (!target.startsWith(prefix) || path.dirname(target) !== base) {
     throw new Error(
-      `Refused to download "${printable(name)}": it would be saved outside ${base}.`
+      `Refused to download "${visibleText(name)}": it would be saved outside ${base}.`
     );
   }
   return target;
@@ -76,11 +78,5 @@ export function keepBothName(
     const candidate = `${stem} (${n})${ext}`;
     if (!exists(candidate)) return candidate;
   }
-  throw new Error(`No free name for a copy of "${printable(name)}".`);
-}
-
-/** The name with control characters shown as `?`, for error messages. */
-function printable(name: string): string {
-  // eslint-disable-next-line no-control-regex
-  return name.replace(/[\x00-\x1f\x7f]/g, '?');
+  throw new Error(`No free name for a copy of "${visibleText(name)}".`);
 }

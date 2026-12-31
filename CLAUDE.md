@@ -67,7 +67,18 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   method + (if typed) `src/renderer/types.d.ts`.
 - Preload listener helpers must return `() => void` cleanups (block body), or React effect typings break.
 - Production renderer is served from a loopback HTTP server (WebAuthn needs a localhost origin);
-  dev loads Vite on :5173.
+  dev loads Vite on :5173. The server (#7504, `security/renderer-server.ts`, unit-tested) takes one
+  port on both 127.0.0.1 and ::1 (another port if either is taken; only 127.0.0.1 without IPv6) and
+  sends a header with a start-up secret; `onHeadersReceived` drops responses on our origin without it.
+  `guardIpc` (`security/ipc-guard.ts`) wraps `ipcMain.handle` before any handler is registered, so
+  every handler refuses callers other than our page's top frame. Don't use `ipcMain.on`: it isn't
+  guarded (a unit test fails on it).
+- Pasting into a terminal (#7452): every paste goes through `preparePaste` (`lib/terminal-paste.ts`),
+  which removes control characters except tab and line breaks. With a line break and no bracketed
+  paste, `PasteConfirmDialog` shows the text first.
+- Remote names on screen go through `visibleText` (`shared/control-chars.ts`, #7460): control and
+  text-direction characters show as `[U+202E]`. Downloads refuse both; Copy path refuses control
+  characters. Drags between the panes carry only a random id, the paths stay in the SFTP store (#7466).
 - Host keys (TOFU): `src/main/ssh/host-key.ts`. Every interactive connection (terminal, SFTP tabs,
   which open their own `ssh:connect`, and the host form's Test Connection) passes
   `createHostVerifier(host, port).hostVerifier` to ssh2. It must use ssh2's **callback** form
@@ -151,6 +162,22 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   Lock and Settings. Sidebar width/collapsed persist in app settings. The global `.input` class sets
   `width: 100%` (unlayered, so it beats `w-*`): size inputs with a wrapper. One terminal tab per
   host (`connectSession` reuses an open one), so E2E needing N tabs creates N hosts.
+- Locking (#7432, #7436, #7438, #7447). Every lock goes through `vaultEngine.requestLock()`, which counts:
+  code that closes and reopens the vault itself (sync pull, password change) or is still opening it
+  compares `lockRequests()` and leaves the vault locked if it moved. Use `lock()` only for such an own reopen.
+  - **System lock** (idle, sleep, screen lock; also window closed, page reloaded, renderer gone:
+    `securityManager.lockWithPage`): `lockVault()` always runs every step, whatever state the vault is in:
+    lock, close all sessions, tell every window.
+  - **Lock button** (`security/lock-by-user.ts`): the sessions keep running but `security/session-guard.ts` refuses
+    every `ssh:*` / `sftp:*` session call until a vault with the same key is open. Another vault closes them.
+    Register new session calls with `handleSessionCall`, not `ipcMain.handle`. After every unlock the window compares
+    `vault.sessionEpoch()` and drops tabs whose sessions main closed (`lib/session-epoch.ts`).
+  - **Sync on lock**: the encrypted file is copied to a temp folder, the vault is locked, and the copy is
+    uploaded in the background with its own backend (`syncEngine.startLockPush`); later pushes and pulls wait
+    for it. SFTP gets the known hosts read before the lock. A failure shows through `LockSyncNotice` (ToastHost):
+    without details on the lock screen, with them once unlocked. SFTP and S3 fail after 30 s of silence.
+  - Released builds have no Reload or developer tools (`app-menu.ts`, `devTools: !app.isPackaged`).
+  E2E: `lock-sessions.spec.ts`.
 - Lock screen (#2366): `LockScreen` + `CreateVaultDialog` share `vault/LockLayout.tsx` (backdrop that
   scrolls when the window is short, card, logo, error). `Button` defaults to `secondary`: pass
   `variant="primary"` for the main action.
@@ -413,6 +440,11 @@ only), so Dependabot ignores its majors (#3271). Replacing it means a vault-form
   runner). To bring it back: the commented matrix entry in `ci.yml`, plus the required check
   "E2E + package (<os>)" on `main`. Until then nothing in CI tests the Mac build: run the E2E
   suite and `electron-builder --mac` on the Mac for changes that touch it.
+- Rules for the pipelines (#7483), checked by `tests/unit/release-pipeline.test.ts`: every action pinned to a full
+  commit with its version behind it (Dependabot updates both); checkout never keeps its token; in `release.yml` only
+  the two publish jobs can write, and they run no packages; `scripts/check-sqlcipher.mjs` compares the downloaded
+  SQLCipher files with the SHA-256 in it right after every install (another sqlcipher version needs new hashes);
+  new package versions wait 7 days (`minimumReleaseAge`; named security fix: `minimumReleaseAgeExclude`).
 - `release.yml`: on `v*` tag (must equal `package.json` version) builds the Windows NSIS `.exe`, then creates
   the GitHub Release with `latest.yml` for electron-updater. **The macOS `.dmg` files (x64 + arm64) are built
   on the Mac** (Shay, Dec 24): on the merged release commit, `scripts/release-mac.sh build` (builds, checks,

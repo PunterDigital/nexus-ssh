@@ -28,6 +28,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { SFTPEntry } from '../../../shared/types';
+import { hasControlChars, visibleText } from '../../../shared/control-chars';
 import { useShallow } from 'zustand/react/shallow';
 import { useSFTPStore, type SortField } from '../../stores/sftp-store';
 import { useUIStore } from '../../stores/ui-store';
@@ -165,7 +166,11 @@ function isTopLevel(path: string, side: Side): boolean {
   return parentPath(path, side) === path;
 }
 
-/** Drag payload type: which pane the rows came from (types are readable during dragover). */
+/**
+ * Drag payload type: which pane the rows came from (types are readable during dragover). The
+ * payload is only the drag's id; the paths stay in the store, because any program can put data of
+ * this type in a drag (#7466).
+ */
 const dragType = (side: Side) => `application/x-nexus-sftp-${side}`;
 
 // Column widths, shared by the header and the rows. Optional columns appear as the pane widens.
@@ -531,7 +536,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
     } catch (err) {
       addNotification(
         'error',
-        `Couldn't rename ${entry.filename}: ${(err as Error).message}`
+        `Couldn't rename ${visibleText(entry.filename)}: ${(err as Error).message}`
       );
       focusAfterRefresh({ name: entry.filename });
     }
@@ -583,7 +588,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
     } catch (err) {
       addNotification(
         'error',
-        `Couldn't delete ${deleteTarget.filename}: ${(err as Error).message}`
+        `Couldn't delete ${visibleText(deleteTarget.filename)}: ${(err as Error).message}`
       );
     } finally {
       setDeleting(false);
@@ -597,17 +602,25 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
     } catch (err) {
       addNotification(
         'error',
-        `Couldn't change permissions of ${chmodTarget.filename}: ${(err as Error).message}`
+        `Couldn't change permissions of ${visibleText(chmodTarget.filename)}: ${(err as Error).message}`
       );
       throw err;
     }
-    addNotification('success', `Permissions of ${chmodTarget.filename} set to ${mode}`);
+    addNotification('success', `Permissions of ${visibleText(chmodTarget.filename)} set to ${mode}`);
     await refreshRemote();
   };
 
   const copyPath = async (entry: SFTPEntry) => {
+    const target = fullPath(entry);
+    if (hasControlChars(target)) {
+      addNotification(
+        'error',
+        `Path not copied: ${visibleText(target)} contains control characters, which can run commands when pasted into a terminal.`
+      );
+      return;
+    }
     try {
-      await navigator.clipboard.writeText(fullPath(entry));
+      await navigator.clipboard.writeText(target);
       addNotification('success', 'Path copied to clipboard');
     } catch {
       addNotification('error', "Couldn't copy the path to the clipboard");
@@ -869,7 +882,9 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
 
   const otherSide: Side = isRemote ? 'local' : 'remote';
   const accepts = (dt: DataTransfer) =>
-    dt.types.includes(dragType(otherSide)) || (isRemote && dt.types.includes('Files'));
+    (dt.types.includes(dragType(otherSide)) &&
+      useSFTPStore.getState().paneDrag?.side === otherSide) ||
+    (isRemote && dt.types.includes('Files'));
 
   const handleDragStart = (e: React.DragEvent, entry: SFTPEntry) => {
     const rows = selectedSet.has(entry.filename)
@@ -882,8 +897,10 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
       e.preventDefault();
       return;
     }
-    e.dataTransfer.setData('text/plain', paths.join('\n'));
-    e.dataTransfer.setData(dragType(side), JSON.stringify(paths));
+    e.dataTransfer.setData(
+      dragType(side),
+      useSFTPStore.getState().startPaneDrag(side, paths)
+    );
     e.dataTransfer.effectAllowed = 'copy';
   };
 
@@ -915,12 +932,9 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
       return;
     }
 
-    let paths: string[] = [];
-    try {
-      paths = JSON.parse(e.dataTransfer.getData(dragType(otherSide)) || '[]') as string[];
-    } catch {
-      return;
-    }
+    const paths = useSFTPStore
+      .getState()
+      .takePaneDrag(otherSide, e.dataTransfer.getData(dragType(otherSide)));
     if (paths.length === 0) return;
     if (isRemote) void uploadFiles(paths, path);
     else void downloadFiles(paths, path);
@@ -1088,6 +1102,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
               const index = windowStart + offset;
               const isSelected = selectedSet.has(entry.filename);
               const isRenaming = renameTarget?.entry.filename === entry.filename;
+              const shownName = visibleText(entry.filename);
               const fileIcon = getFileIcon(entry);
               return (
                 <div
@@ -1097,7 +1112,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
                   // content is presentational) so the name field is exposed as a textbox.
                   role={isRenaming ? undefined : 'option'}
                   aria-selected={isRenaming ? undefined : isSelected}
-                  aria-label={isRenaming ? undefined : entry.filename}
+                  aria-label={isRenaming ? undefined : shownName}
                   aria-setsize={isRenaming ? undefined : files.length}
                   aria-posinset={isRenaming ? undefined : index + 1}
                   tabIndex={index === current ? 0 : -1}
@@ -1109,6 +1124,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
                   onContextMenu={(e) => handleRowContextMenu(entry, index, e)}
                   draggable={!entry.isDirectory && !isRenaming}
                   onDragStart={(e) => handleDragStart(e, entry)}
+                  onDragEnd={() => useSFTPStore.getState().endPaneDrag()}
                   className={cx(
                     'flex h-7 shrink-0 cursor-default items-center gap-2 px-2 text-body-sm text-fg focus-ring-inset',
                     'transition-colors duration-(--duration-fast) ease-standard',
@@ -1125,7 +1141,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
                         <Input
                           size="sm"
                           code
-                          aria-label={`New name for ${entry.filename}`}
+                          aria-label={`New name for ${shownName}`}
                           value={renameTarget.name}
                           onChange={(e) =>
                             setRenameTarget({ ...renameTarget, name: e.target.value })
@@ -1148,8 +1164,8 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
                         />
                       </span>
                     ) : (
-                      <span className="truncate font-code" title={entry.filename}>
-                        {entry.filename}
+                      <span className="truncate font-code" title={shownName}>
+                        {shownName}
                       </span>
                     )}
                   </span>
@@ -1221,7 +1237,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
           items={buildMenu(contextMenu)}
           label={
             contextMenu.entry
-              ? `Actions for ${contextMenu.entry.filename}`
+              ? `Actions for ${visibleText(contextMenu.entry.filename)}`
               : `${sideName} folder actions`
           }
           onClose={() => setContextMenu(null)}
@@ -1232,7 +1248,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
         <ChmodDialog
           open
           onClose={() => setChmodTarget(null)}
-          filename={chmodTarget.filename}
+          filename={visibleText(chmodTarget.filename)}
           currentMode={chmodTarget.permissions}
           onApply={applyChmod}
         />
@@ -1244,7 +1260,7 @@ export const FilePane: React.FC<FilePaneProps> = ({ side }) => {
           if (!deleting) setDeleteTarget(null);
         }}
         size="sm"
-        title={deleteTarget ? `Delete ${deleteTarget.filename}?` : 'Delete?'}
+        title={deleteTarget ? `Delete ${visibleText(deleteTarget.filename)}?` : 'Delete?'}
         description={
           deleteTarget?.isDirectory
             ? 'This permanently deletes the folder and everything in it from the server.'

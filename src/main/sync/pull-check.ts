@@ -33,6 +33,8 @@ export interface SyncVault {
   inspect(dbPath: string, saltPath: string, password: string): Promise<VaultFileInfo>;
   lock(): void;
   unlock(dbPath: string, password: string): Promise<void>;
+  /** How many locks the user or the system asked for so far (#7436). */
+  lockRequests(): number;
 }
 
 export interface PullFiles {
@@ -68,9 +70,21 @@ export function pullRefusal(local: VaultFileInfo, remote: VaultFileInfo): string
 /**
  * Check the downloaded vault and, if it passes, swap it in. Throws with the reason when it
  * refuses; the local vault is then untouched (or restored from `.bak`) and open again.
+ * A lock asked for while the file is being swapped wins: the vault then stays locked (#7436).
  */
 export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise<void> {
   const { dbPath, saltPath, tmpDb, tmpSalt } = files;
+  const lockMark = vault.lockRequests();
+  const lockRequested = () => vault.lockRequests() !== lockMark;
+  /** Open the vault again after the swap, unless a lock was asked for in the meantime. */
+  const reopen = async (password: string): Promise<void> => {
+    if (lockRequested()) return;
+    try {
+      await vault.unlock(dbPath, password);
+    } catch (err) {
+      if (!lockRequested()) throw err;
+    }
+  };
 
   const password = vault.passwordFor(dbPath);
   if (!password) {
@@ -93,6 +107,8 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
   const refusal = pullRefusal(await vault.localInfo(), remote);
   if (refusal) throw new Error(`${refusal} ${UNCHANGED}`);
 
+  if (lockRequested()) throw new Error(`The vault was locked before the pull finished. ${UNCHANGED}`);
+
   // An open SQLCipher handle keeps the file locked on Windows: close it for the swap.
   vault.lock();
   const bakDb = dbPath + '.bak';
@@ -105,7 +121,7 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
     await fs.copyFile(dbPath, bakDb);
     if (localSalt) await fs.copyFile(saltPath, bakSalt);
   } catch (err) {
-    await vault.unlock(dbPath, password);
+    await reopen(password);
     throw new Error(`Couldn't back up the local vault (${message(err)}). ${UNCHANGED}`);
   }
 
@@ -113,12 +129,12 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
     // rename() replaces the target in one step; the old files stay in .bak.
     if (remoteSalt) await fs.rename(tmpSalt, saltPath);
     await fs.rename(tmpDb, dbPath);
-    await vault.unlock(dbPath, password);
+    await reopen(password);
   } catch (err) {
     await fs.copyFile(bakDb, dbPath);
     if (localSalt) await fs.copyFile(bakSalt, saltPath);
     else await fs.rm(saltPath, { force: true });
-    await vault.unlock(dbPath, password);
+    await reopen(password);
     throw new Error(
       `The synced vault couldn't be opened after the swap (${message(err)}). ` +
         'Your local vault was restored from its backup.'

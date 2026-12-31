@@ -1,11 +1,12 @@
 import {
   app,
   BrowserWindow,
+  Menu,
+  ipcMain,
   session,
 } from 'electron';
-import http from 'http';
-import { promises as fsp, createReadStream } from 'fs';
 import path from 'path';
+import { appMenuTemplate } from './app-menu';
 import { registerAllHandlers } from './ipc/index';
 import { initSodium, warmKdfWorker } from './kdf';
 import { vaultEngine } from './vault/index';
@@ -14,8 +15,11 @@ import { hostKeyPrompter } from './ssh/host-key';
 import { sftpManager } from './sftp/index';
 import { syncEngine } from './sync/engine';
 import { securityManager } from './security';
+import { sessionGuard } from './security/session-guard';
 import { getCSPHeader } from './security/csp';
-import { isInsideRoot, isPermissionAllowed } from './security/paths';
+import { guardIpc } from './security/ipc-guard';
+import { isPermissionAllowed } from './security/paths';
+import { startRendererServer, type RendererServer } from './security/renderer-server';
 import { setUpdaterWindow, startUpdateChecks } from './updater/index';
 
 // Start-up marks (#5665), printed for test profiles: main start → app ready → ready-to-show.
@@ -31,11 +35,16 @@ function markStartup(name: string): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let localServer: http.Server | null = null;
-let rendererOrigin: string | null = null;
+// Serves the built renderer from http://localhost:<port>, which WebAuthn needs.
+let rendererServer: RendererServer | null = null;
 
 // E2E tests run the unpackaged app against the built renderer, with an isolated profile.
 const isDev = !app.isPackaged && process.env.NEXUS_USE_BUILT_RENDERER !== '1';
+const DEV_ORIGIN = 'http://localhost:5173';
+
+/** The origin of the app's own page: the only one that may load and make IPC calls (#7504). */
+const appOrigin = () => (isDev ? DEV_ORIGIN : (rendererServer?.origin ?? null));
+
 if (process.env.NEXUS_USER_DATA_DIR) {
   app.setPath('userData', process.env.NEXUS_USER_DATA_DIR);
 }
@@ -52,68 +61,16 @@ if (isTestProfile) {
   if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
 }
 
-// WebAuthn (used for hardware-key vault unlock) requires the renderer's
-// origin to be HTTPS-with-valid-cert, "localhost" HTTP, or an extension page.
-// Custom protocol schemes — even those marked secure: true — do NOT satisfy
-// Chromium's WebAuthn origin check. We therefore serve the production
-// renderer from a loopback-only HTTP server bound to 127.0.0.1 on an
-// OS-assigned ephemeral port. The WebAuthn RP ID becomes "localhost".
-const MIME_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.map': 'application/json; charset=utf-8',
-};
-
-async function startRendererServer(): Promise<string> {
-  const rendererRoot = path.resolve(__dirname, '..', 'renderer');
-  const server = http.createServer(async (req, res) => {
-    try {
-      const url = new URL(req.url ?? '/', 'http://localhost');
-      const requestedPath = decodeURIComponent(
-        url.pathname === '/' ? '/index.html' : url.pathname,
-      );
-      const filePath = path.normalize(path.join(rendererRoot, requestedPath));
-      if (!isInsideRoot(rendererRoot, filePath)) {
-        res.writeHead(403).end('Forbidden');
-        return;
-      }
-      const stat = await fsp.stat(filePath).catch(() => null);
-      if (!stat || !stat.isFile()) {
-        res.writeHead(404).end('Not Found');
-        return;
-      }
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
-        'Content-Length': stat.size,
-      });
-      createReadStream(filePath).pipe(res);
-    } catch {
-      res.writeHead(500).end('Internal Server Error');
-    }
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const address = server.address();
-  if (!address || typeof address === 'string') {
-    throw new Error('Failed to bind renderer server');
-  }
-  localServer = server;
-  return `http://localhost:${address.port}`;
+/**
+ * Point everything that sends to the window at this one. Runs for every window: on macOS the
+ * window can be closed and opened again while the app keeps running (#7436).
+ */
+function registerWindow(win: BrowserWindow): void {
+  sshManager.setMainWindow(win);
+  hostKeyPrompter.setMainWindow(win);
+  sftpManager.setMainWindow(win);
+  syncEngine.setMainWindow(win);
+  setUpdaterWindow(win);
 }
 
 function createWindow(): void {
@@ -139,11 +96,26 @@ function createWindow(): void {
       webSecurity: true,
       allowRunningInsecureContent: false,
       experimentalFeatures: false,
+      // Only a development build has the developer tools (#7438).
+      devTools: !app.isPackaged,
     },
   });
 
-  // Set Content-Security-Policy headers
+  registerWindow(mainWindow);
+  securityManager.lockWithPage(mainWindow.webContents);
+
+  // Set Content-Security-Policy headers. Anything on the app's origin must come from its own
+  // server (#7504); a response without that server's header is dropped.
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    if (
+      rendererServer &&
+      new URL(details.url).origin === rendererServer.origin &&
+      !rendererServer.isOwnResponse(details.responseHeaders)
+    ) {
+      console.error("Refused a page or file that is not from the app's own server.");
+      callback({ cancel: true });
+      return;
+    }
     callback({
       responseHeaders: {
         ...details.responseHeaders,
@@ -172,10 +144,10 @@ function createWindow(): void {
 
   // Load the renderer
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
+    mainWindow.loadURL(DEV_ORIGIN);
     mainWindow.webContents.openDevTools({ mode: 'detach' });
-  } else if (rendererOrigin) {
-    mainWindow.loadURL(`${rendererOrigin}/index.html`);
+  } else if (rendererServer) {
+    mainWindow.loadURL(`${rendererServer.origin}/index.html`);
   }
 
   // Show window when ready to avoid visual flash
@@ -195,8 +167,9 @@ function createWindow(): void {
   });
 }
 
-// Register all IPC handlers
+// Register all IPC handlers. The guard comes first, so that it covers every one of them.
 function setupIPC(): void {
+  guardIpc(ipcMain, appOrigin);
   registerAllHandlers();
 }
 
@@ -214,27 +187,24 @@ app.whenReady().then(async () => {
   // Start the loopback renderer server so the production renderer is served
   // from a "localhost" origin (required by WebAuthn for hardware-key unlock).
   if (!isDev) {
-    rendererOrigin = await startRendererServer();
+    rendererServer = await startRendererServer(path.resolve(__dirname, '..', 'renderer'));
   }
 
   // Register IPC handlers (must happen before windows send invoke calls)
   setupIPC();
+  sessionGuard.init();
+
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(
+      appMenuTemplate({ platform: process.platform, packaged: app.isPackaged }),
+    ),
+  );
 
   // Create the main window
   createWindow();
   // Argon2id runs in a worker (#5661): start it now so the first unlock doesn't wait for it to start.
   warmKdfWorker();
   await sodiumReady;
-
-  // Wire singletons to the main window for IPC push events
-  if (mainWindow) {
-    sshManager.setMainWindow(mainWindow);
-    hostKeyPrompter.setMainWindow(mainWindow);
-    sftpManager.setMainWindow(mainWindow);
-    syncEngine.setMainWindow(mainWindow);
-    securityManager.setMainWindow(mainWindow);
-    setUpdaterWindow(mainWindow);
-  }
 
   // Initialise security monitoring (idle auto-lock, power-monitor listeners)
   securityManager.init();
@@ -256,14 +226,18 @@ app.on('activate', () => {
 });
 
 // Cleanup on quit — destroy vault, SSH sessions, SFTP, sync, and security
-let copiedSecretCleared = false;
+let quitPrepared = false;
 app.on('before-quit', async (event) => {
-  // A secret we copied doesn't outlive the app (#5612). The clipboard calls are async, so the
-  // first quit waits for the clear and then quits again.
-  if (!copiedSecretCleared && securityManager.hasCopiedSecret()) {
-    copiedSecretCleared = true;
+  // A secret we copied doesn't outlive the app (#5612), and the sync of a vault that was just
+  // locked gets a few seconds to finish (#7447). Both are async, so the first quit waits for
+  // them and then quits again.
+  if (!quitPrepared && (securityManager.hasCopiedSecret() || syncEngine.hasLockPush())) {
+    quitPrepared = true;
     event.preventDefault();
-    void securityManager.clearCopiedSecretNow().finally(() => app.quit());
+    void Promise.allSettled([
+      securityManager.clearCopiedSecretNow(),
+      syncEngine.lockPushSettled(5_000),
+    ]).finally(() => app.quit());
     return;
   }
   securityManager.destroy();
@@ -276,10 +250,8 @@ app.on('before-quit', async (event) => {
   sftpManager.destroyAll();
   sshManager.destroyAll();
   vaultEngine.destroy();
-  if (localServer) {
-    localServer.close();
-    localServer = null;
-  }
+  // The reference stays: the window can still be closing.
+  rendererServer?.close();
 });
 
 // Security: prevent additional webContents creation

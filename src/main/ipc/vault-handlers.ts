@@ -10,10 +10,8 @@ import { vaultEngine } from '../vault/index';
 import { initSodium, deriveKey, generateSalt, zeroBuffer } from '../kdf';
 import { resolveVaultDir } from './fs-handlers';
 import { masterPasswordProblem } from '../../shared/password-strength';
-import * as crud from '../vault/crud';
-import { sshManager } from '../ssh';
-import { sftpManager } from '../sftp';
-import { securityManager } from '../security';
+import { lockByUser } from '../security/lock-by-user';
+import { sessionGuard } from '../security/session-guard';
 import { getStoreDir as hardwareKeyStoreDir } from '../hardware-key/index';
 import { recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
 import { pinStore } from '../vault/pin-unlock';
@@ -145,11 +143,10 @@ export function registerVaultHandlers(): void {
   );
 
   // ── VAULT_LOCK ──────────────────────────────────────────────
+  // The sessions keep running, but out of reach until the same vault is open again (#7432).
   ipcMain.handle(IPC.VAULT_LOCK, async () => {
     try {
-      await pushBeforeLock();
-      vaultEngine.lock();
-      await securityManager.clearCopiedSecretNow(); // #5612
+      await lockByUser({ closeSessions: false });
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -161,19 +158,7 @@ export function registerVaultHandlers(): void {
   // (a plain lock keeps them; the idle/OS lock in src/main/security closes them).
   ipcMain.handle(IPC.VAULT_SWITCH, async () => {
     try {
-      await pushBeforeLock();
-      vaultEngine.lock();
-      await securityManager.clearCopiedSecretNow(); // #5612
-      try {
-        sshManager.destroyAll();
-      } catch {
-        // Best-effort cleanup
-      }
-      try {
-        sftpManager.destroyAll();
-      } catch {
-        // Best-effort cleanup
-      }
+      await lockByUser({ closeSessions: true });
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -188,6 +173,10 @@ export function registerVaultHandlers(): void {
       return fail(err instanceof Error ? err.message : String(err));
     }
   });
+
+  // ── VAULT_SESSION_EPOCH ─────────────────────────────────────
+  // Changes when main closed the sessions, so the window drops tabs that are gone (#7432).
+  ipcMain.handle(IPC.VAULT_SESSION_EPOCH, async () => ok(sessionGuard.epoch()));
 
   // ── VAULT_EXISTS ────────────────────────────────────────────
   ipcMain.handle(IPC.VAULT_EXISTS, async () => {
@@ -221,10 +210,11 @@ export function registerVaultHandlers(): void {
         if (problem) throw new Error(problem);
 
         // Lock the current vault first
+        const lockMark = vaultEngine.lockRequests();
         vaultEngine.lock();
 
         // Re-open with old password to verify correctness
-        await vaultEngine.unlock(currentPath, oldPassword);
+        await vaultEngine.unlock(currentPath, oldPassword, null, lockMark);
 
         // Read the full database content
         const dbKey = vaultEngine.getDbKey();
@@ -257,10 +247,12 @@ export function registerVaultHandlers(): void {
         // (the new key is reused: the reopen proves the rekeyed file opens with it, #5661)
         vaultEngine.lock();
         try {
-          await vaultEngine.unlock(currentPath, newPassword, {
-            key: newKey,
-            salt: newSalt.toString('base64'),
-          });
+          await vaultEngine.unlock(
+            currentPath,
+            newPassword,
+            { key: newKey, salt: newSalt.toString('base64') },
+            lockMark,
+          );
         } finally {
           zeroBuffer(newKey);
         }
@@ -278,6 +270,7 @@ export function registerVaultHandlers(): void {
     try {
       const renamed = await renameVault(vaultPath, newName, await vaultFileContext());
       pinStore.rename(vaultPath, renamed);
+      sessionGuard.vaultRenamed(vaultPath, renamed);
       return ok(renamed);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -288,6 +281,7 @@ export function registerVaultHandlers(): void {
     try {
       await deleteVault(vaultPath, await vaultFileContext());
       pinStore.clear(vaultPath);
+      sessionGuard.vaultDeleted(vaultPath);
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -314,30 +308,4 @@ export function registerVaultHandlers(): void {
       return fail(err instanceof Error ? err.message : String(err));
     }
   });
-}
-
-/** If sync-on-lock is on, push the open vault before it is locked. Never throws. */
-async function pushBeforeLock(): Promise<void> {
-  try {
-    const vaultPath = vaultEngine.getVaultPath();
-    if (vaultPath && vaultEngine.isUnlocked()) {
-      const state = await crud.getSyncState();
-      if (state && state.backend_config) {
-        try {
-          const parsed = JSON.parse(state.backend_config);
-          const syncOnLock = parsed?.syncOnLock !== false;
-          const backendConfig = parsed?.backendConfig ?? parsed;
-          if (syncOnLock && backendConfig && backendConfig.type) {
-            const { syncEngine } = require('../sync/engine');
-            await syncEngine.configure(backendConfig);
-            await syncEngine.push(vaultPath);
-          }
-        } catch {
-          // Don't block the lock if sync fails
-        }
-      }
-    }
-  } catch {
-    // Don't block the lock if reading sync state fails
-  }
 }

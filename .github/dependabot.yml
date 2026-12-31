@@ -6,6 +6,9 @@ updates:
       interval: weekly
       day: sunday
     open-pull-requests-limit: 5
+    # The same week as minimumReleaseAge in pnpm-workspace.yaml. Security updates don't wait.
+    cooldown:
+      default-days: 7
     groups:
       minor-and-patch:
         update-types: [minor, patch]

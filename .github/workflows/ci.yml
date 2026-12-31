@@ -21,8 +21,9 @@ jobs:
     outputs:
       version_only: ${{ steps.check.outputs.version_only }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - id: check
         env:
@@ -34,13 +35,16 @@ jobs:
     name: Typecheck, lint, unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/check-sqlcipher.mjs
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
@@ -53,6 +57,8 @@ jobs:
         run: |
           ./node_modules/.bin/node-pre-gyp install --target_arch=x64 --update-binary
           ls lib/binding
+      - run: node scripts/check-sqlcipher.mjs darwin-x64
+        if: runner.os == 'macOS'
 
   package:
     name: E2E + package (${{ matrix.os }})
@@ -75,16 +81,20 @@ jobs:
     # Steps (not the job) carry the release-bump skip: a skipped matrix job reports one
     # unexpanded check name, and the required per-OS checks would never arrive.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.version_only != 'true'
-      - uses: pnpm/action-setup@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: needs.changes.outputs.version_only != 'true'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.changes.outputs.version_only != 'true'
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        if: needs.changes.outputs.version_only != 'true'
+      - run: node scripts/check-sqlcipher.mjs
         if: needs.changes.outputs.version_only != 'true'
       - run: pnpm build
         if: needs.changes.outputs.version_only != 'true'
@@ -94,6 +104,8 @@ jobs:
         run: |
           ./node_modules/.bin/node-pre-gyp install --target_arch=x64 --update-binary
           ls lib/binding
+      - run: node scripts/check-sqlcipher.mjs darwin-x64
+        if: needs.changes.outputs.version_only != 'true' && (runner.os == 'macOS')
       - name: End-to-end smoke test
         if: needs.changes.outputs.version_only != 'true'
         run: pnpm exec playwright test
@@ -142,7 +154,7 @@ jobs:
               echo "$bin: $(lipo -archs "$bin")"
             done
           done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: needs.changes.outputs.version_only != 'true' && (always())
         with:
           name: nexus-${{ runner.os }}

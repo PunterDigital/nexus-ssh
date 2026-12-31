@@ -140,6 +140,14 @@ export interface HeldKey {
   salt: string;
 }
 
+/** A lock was asked for while a vault was being opened: the vault stays locked (#7436). */
+export class LockedWhileOpeningError extends Error {
+  constructor() {
+    super('The vault was locked before it finished opening. Unlock it again.');
+    this.name = 'LockedWhileOpeningError';
+  }
+}
+
 class VaultEngine {
   private db: Database | null = null;
   private dbKey: Buffer | null = null;
@@ -157,6 +165,12 @@ class VaultEngine {
    */
   private keySalt: string | null = null;
   private unlockListeners: Array<() => void> = [];
+  /**
+   * How often a lock was asked for (Lock button, idle, sleep, screen lock, window closed).
+   * Anything that closes and reopens the vault by itself (a sync pull, a password change), or
+   * is still opening it, compares this and leaves the vault locked if it moved (#7436).
+   */
+  private lockRequestCount = 0;
 
   /** Run `listener` every time a vault is opened (create, password, PIN or hardware-key unlock). */
   onUnlocked(listener: () => void): () => void {
@@ -180,6 +194,7 @@ class VaultEngine {
   // Create a brand-new vault
   // -----------------------------------------------------------------------
   async create(vaultPath: string, password: string): Promise<void> {
+    const lockMark = this.lockRequestCount;
     await initSodium();
 
     // 1. Generate and persist salt
@@ -233,6 +248,7 @@ class VaultEngine {
     }
 
     // 6. Store state
+    await this.refuseIfLockRequested(lockMark, db, key);
     this.db = db;
     this.dbKey = key;
     this.vaultPath = vaultPath;
@@ -249,6 +265,7 @@ class VaultEngine {
   // and persisting the wrapped form (see hardware-key manager).
   // -----------------------------------------------------------------------
   async createWithKey(vaultPath: string, dbKey: Buffer): Promise<void> {
+    const lockMark = this.lockRequestCount;
     await initSodium();
 
     if (dbKey.length !== 32) {
@@ -288,6 +305,7 @@ class VaultEngine {
       throw err;
     }
 
+    await this.refuseIfLockRequested(lockMark, db);
     this.db = db;
     this.dbKey = Buffer.from(dbKey);
     this.vaultPath = vaultPath;
@@ -307,6 +325,7 @@ class VaultEngine {
     dbKey: Buffer,
     options: { password?: string | null; wrongKeyMessage?: string } = {},
   ): Promise<void> {
+    const lockMark = this.lockRequestCount;
     await initSodium();
 
     if (dbKey.length !== 32) {
@@ -342,6 +361,7 @@ class VaultEngine {
       throw err;
     }
 
+    await this.refuseIfLockRequested(lockMark, db);
     this.db = db;
     this.dbKey = Buffer.from(dbKey);
     this.vaultPath = vaultPath;
@@ -352,9 +372,16 @@ class VaultEngine {
   }
 
   // -----------------------------------------------------------------------
-  // Unlock an existing vault
+  // Unlock an existing vault. A caller that closed the vault itself and now reopens it passes
+  // the lockRequests() it read before closing, so a lock asked for in between wins (#7436).
   // -----------------------------------------------------------------------
-  async unlock(vaultPath: string, password: string, reuse?: HeldKey | null): Promise<void> {
+  async unlock(
+    vaultPath: string,
+    password: string,
+    reuse?: HeldKey | null,
+    lockMark: number = this.lockRequestCount,
+  ): Promise<void> {
+    if (lockMark !== this.lockRequestCount) throw new LockedWhileOpeningError();
     await initSodium();
 
     // 1. Read salt
@@ -401,6 +428,7 @@ class VaultEngine {
     }
 
     // 5. Store state
+    await this.refuseIfLockRequested(lockMark, db, key);
     this.db = db;
     this.dbKey = key;
     this.vaultPath = vaultPath;
@@ -413,6 +441,27 @@ class VaultEngine {
   // -----------------------------------------------------------------------
   // Lock — close DB and zero key material
   // -----------------------------------------------------------------------
+
+  /** Lock because the user or the system asked for it. Works while the vault is being opened too. */
+  requestLock(): void {
+    this.lockRequestCount++;
+    this.lock();
+  }
+
+  /** The number of locks asked for so far. */
+  lockRequests(): number {
+    return this.lockRequestCount;
+  }
+
+  /** The last step before a vault counts as open: close it again if a lock came in meanwhile. */
+  private async refuseIfLockRequested(lockMark: number, db: Database, key?: Buffer): Promise<void> {
+    if (lockMark === this.lockRequestCount) return;
+    if (key) zeroBuffer(key);
+    await closeDatabase(db).catch(() => {});
+    throw new LockedWhileOpeningError();
+  }
+
+  /** Close the vault. The app itself uses this to reopen it; a lock goes through requestLock(). */
   lock(): void {
     // The next unlock will need Argon2id: have its worker ready (#5661).
     if (this.db) warmKdfWorker();

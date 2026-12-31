@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { visibleText } from '../../../shared/control-chars';
 import { useSFTPStore } from '../../stores/sftp-store';
 import { Button, Checkbox, Dialog } from '../ui';
 
@@ -29,7 +30,7 @@ export const DownloadConflictDialog: React.FC = () => {
         conflict ? (
           <>
             The local folder already has a file named{' '}
-            <strong className="break-all">{conflict.name}</strong>.
+            <strong className="break-all">{visibleText(conflict.name)}</strong>.
           </>
         ) : undefined
       }

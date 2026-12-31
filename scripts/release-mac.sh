@@ -38,6 +38,7 @@ case "${1:-}" in
     node scripts/sign-update.mjs check
     rm -f "$stamp"
     pnpm install --frozen-lockfile
+    node scripts/check-sqlcipher.mjs
     pnpm build
     echo "== Intel (x64) SQLCipher binary next to the arm64 one"
     # Resolved by Node, not through .bin: pnpm leaves an old shim there when a patch moves the package.
@@ -46,6 +47,7 @@ case "${1:-}" in
       node "$(node -p "require.resolve('@mapbox/node-pre-gyp/bin/node-pre-gyp', { paths: [process.cwd()] })")" install --target_arch=x64 --update-binary
       ls lib/binding
     )
+    node scripts/check-sqlcipher.mjs darwin-x64
     pnpm exec electron-builder --mac --publish never
 
     for app in dist-release/mac/Nexus.app dist-release/mac-arm64/Nexus.app; do

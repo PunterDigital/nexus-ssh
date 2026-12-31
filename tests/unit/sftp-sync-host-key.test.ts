@@ -146,6 +146,45 @@ describe('SFTP sync backend host-key checks', () => {
     expect(prompts).toHaveLength(0);
   });
 
+  it('a sync that finishes after a lock uses the host keys read before it (#7447)', async () => {
+    answer = 'always';
+    await (await connect(true)).disconnect();
+    const knownHosts = [...fake.known];
+    fake.known.length = 0; // the locked vault can't be asked
+    const backend = new SFTPSyncBackend();
+    await backend.connect(config(), { knownHosts });
+    expect(await backend.testConnection()).toBe(true);
+    await backend.disconnect();
+
+    const changed = knownHosts.map((k) => ({
+      ...k,
+      public_key: generateEd25519KeyPair().public.split(' ')[1],
+    }));
+    await expect(new SFTPSyncBackend().connect(config(), { knownHosts: changed })).rejects.toThrow(
+      /has changed/
+    );
+    expect(prompts).toHaveLength(1);
+  });
+
+  it('gives up when the server stops answering an upload (#7447)', async () => {
+    const slowDir = mkdtempSync(path.join(tmpdir(), 'nexus-sftp-sync-slow-'));
+    const slow = await startTestServer({ root: slowDir, writeDelayMs: 60_000 });
+    try {
+      answer = 'always';
+      const backend = new SFTPSyncBackend(300);
+      const to = { ...config(), host: slow.host, port: slow.port, username: slow.username, password: slow.password };
+      await backend.connect(to, { interactive: true });
+      const source = path.join(localDir, 'stalled.db');
+      writeFileSync(source, randomBytes(1024));
+      await expect(backend.upload(source, 'stalled.db')).rejects.toThrow(/stopped answering while uploading/);
+      await backend.disconnect();
+      await expect.poll(() => slow.openConnections()).toBe(0);
+    } finally {
+      await slow.close();
+      rmSync(slowDir, { recursive: true, force: true });
+    }
+  });
+
   it('Test Connection fails when the user rejects the key', async () => {
     await expect(connect(true)).rejects.toThrow(/was not accepted/);
     expect(prompts).toHaveLength(1);

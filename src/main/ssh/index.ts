@@ -312,6 +312,15 @@ class SSHManager {
     return buffered;
   }
 
+  /**
+   * The vault was locked and the terminals left the screen (#7432): stop streaming. Output is
+   * kept here, and markRendererReady() replays it once a terminal is shown again.
+   */
+  holdOutput(): void {
+    for (const s of this.sessions.values()) s.rendererReady = false;
+    for (const s of this.retained.values()) s.rendererReady = false;
+  }
+
   // -----------------------------------------------------------------------
   // write
   // -----------------------------------------------------------------------

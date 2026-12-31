@@ -42,6 +42,9 @@ const nexusAPI = {
     /** Path of the unlocked vault, or null when locked. */
     current: () =>
       call<string | null>('vault:current'),
+    /** Changes each time main closed the open sessions. */
+    sessionEpoch: () =>
+      call<number>('vault:session-epoch'),
     changePassword: (oldPassword: string, newPassword: string) =>
       call('vault:change-password', oldPassword, newPassword),
     /** Rename a locked vault's files (and its unlock data). Resolves to the new path. */
@@ -274,6 +277,15 @@ const nexusAPI = {
       ipcRenderer.on('sync:status-update', listener);
       return () => {
         ipcRenderer.removeListener('sync:status-update', listener);
+      };
+    },
+    /** How the sync before a lock went: an error message, or null when it worked. */
+    onLockResult: (callback: (error: string | null) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, error: string | null) =>
+        callback(error);
+      ipcRenderer.on('sync:lock-result', listener);
+      return () => {
+        ipcRenderer.removeListener('sync:lock-result', listener);
       };
     },
   },

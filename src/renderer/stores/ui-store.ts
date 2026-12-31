@@ -32,6 +32,8 @@ export interface UIState {
   modal: ModalState | null;
   commandPaletteOpen: boolean;
   notifications: NotificationItem[];
+  /** Why the sync before the last lock failed (#7447); shown until dismissed. */
+  lockSyncError: string | null;
 }
 
 export interface NotificationItem {
@@ -78,6 +80,7 @@ export interface UIActions {
   addNotification: (type: NotificationItem['type'], message: string) => void;
   removeNotification: (id: string) => void;
   clearNotifications: () => void;
+  setLockSyncError: (error: string | null) => void;
 
   // Reset
   reset: () => void;
@@ -97,6 +100,7 @@ const initialState: UIState = {
   modal: null,
   commandPaletteOpen: false,
   notifications: [],
+  lockSyncError: null,
 };
 
 export const useUIStore = create<UIState & UIActions>()((set, get) => ({
@@ -221,6 +225,8 @@ export const useUIStore = create<UIState & UIActions>()((set, get) => ({
     })),
 
   clearNotifications: () => set({ notifications: [] }),
+
+  setLockSyncError: (error) => set({ lockSyncError: error }),
 
   // ── Reset ──────────────────────────────────────────────────
 

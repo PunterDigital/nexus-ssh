@@ -186,13 +186,20 @@ export type PinnedHostKeyFailure = 'unknown' | 'changed';
  * A `hostVerifier` for background connections (vault sync) that must never prompt: only a
  * key already trusted in known_hosts is accepted. `failure` says why a key was refused, so
  * the caller can tell the user to review it from an interactive Test Connection.
+ * `knownHosts` replaces the lookup in the vault, for a sync that finishes after a lock (#7447).
  */
-export function createPinnedHostVerifier(hostname: string, port: number) {
+export function createPinnedHostVerifier(
+  hostname: string,
+  port: number,
+  knownHosts?: KnownHost[],
+) {
   let failure: PinnedHostKeyFailure | null = null;
 
   const deps: HostKeyDeps = {
     findKnownHosts: async (hostname, port) =>
-      (await import('../vault/crud')).findKnownHost(hostname, port),
+      knownHosts
+        ? knownHosts.filter((k) => k.hostname === hostname && k.port === port)
+        : (await import('../vault/crud')).findKnownHost(hostname, port),
     remember: async () => {},
     ask: async (prompt) => {
       failure = prompt.status === 'changed' ? 'changed' : 'unknown';
