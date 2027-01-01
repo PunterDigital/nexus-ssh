@@ -18,9 +18,12 @@ describe('the two builds', () => {
   /** The app's own esbuild command from package.json, with the file it makes in a temp folder. */
   function build(kind: string, extra: string[]): void {
     const args = scripts['build:main'].split(' ').slice(1).filter((a) => !a.startsWith('--outdir') && !a.startsWith('src/'));
+    // The installed file is a script on Windows, and the program itself elsewhere.
+    const esbuild = path.join(root, 'node_modules/esbuild/bin/esbuild');
+    const [command, ...first] = process.platform === 'win32' ? [process.execPath, esbuild] : [esbuild];
     execFileSync(
-      process.execPath,
-      [path.join(root, 'node_modules/esbuild/bin/esbuild'), 'src/main/index.ts', ...args, `--outfile=${out(kind)}`, ...extra],
+      command,
+      [...first, 'src/main/index.ts', ...args, `--outfile=${out(kind)}`, ...extra],
       { cwd: root, stdio: 'pipe' },
     );
   }
