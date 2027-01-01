@@ -24,8 +24,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 const sodium = require('libsodium-wrappers-sumo');
 import * as kdf from '../kdf';
-import { waitForSavedOsKey } from './os-key';
+import { dropUnneededOsKeys, keepOldOsKey } from './old-os-keys';
+import { osKeyAtStart, waitForSavedOsKey } from './os-key';
 import { HWKEY_EXTENSION, legacyRecordId, ownOnlyFileName, recordCandidates, recordId } from './record-names';
+import { writeAtomic } from './write-atomic';
 import { VAULT_SALT_EXTENSION } from '../../shared/constants';
 import {
   normalizeUserVerification,
@@ -70,29 +72,6 @@ function ensureDir(): void {
   const dir = getStoreDir();
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
-  }
-}
-
-/**
- * Write through a temp file and rename, so a crash mid-write can't leave a
- * truncated .hwkey (for a passwordless vault that file is the only way in).
- * `check` gets what is on the disk before it takes the place of the old file.
- */
-async function writeAtomic(filePath: string, data: Buffer, check?: (written: Buffer) => Promise<void>): Promise<void> {
-  const tmp = `${filePath}.tmp`;
-  const handle = await fs.promises.open(tmp, 'w');
-  try {
-    await handle.writeFile(data);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await check?.(await fs.promises.readFile(tmp));
-    await fs.promises.rename(tmp, filePath);
-  } catch (err) {
-    await fs.promises.rm(tmp, { force: true }).catch(() => {});
-    throw err;
   }
 }
 
@@ -240,6 +219,7 @@ class HardwareKeyManager {
       };
 
       await storeEncrypted(options.vaultId, JSON.stringify(payload));
+      await this.dropOldOsKeys();
     } finally {
       kdf.zeroBuffer(wrappingKey);
     }
@@ -446,6 +426,22 @@ class HardwareKeyManager {
     if (!this.isSetup(own)) return noted;
     await noted.catch(() => {}); // the own record goes either way
     deleteEncrypted(own);
+    await this.dropOldOsKeys();
+  }
+
+  /** At the start, before Electron saves a new key over one that Windows can't open (#9142). */
+  keepOldOsKey(): Promise<void> {
+    return keepOldOsKey(getStoreDir(), osKeyAtStart(), (record) =>
+      safeStorage.decryptStringAsync(record).then(
+        () => true,
+        () => false,
+      ),
+    );
+  }
+
+  /** After a record was deleted or replaced: old keys go with the last record that needs them (#9142). */
+  dropOldOsKeys(): Promise<void> {
+    return dropUnneededOsKeys(getStoreDir());
   }
 }
 

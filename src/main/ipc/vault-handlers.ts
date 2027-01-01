@@ -262,6 +262,7 @@ export function registerVaultHandlers(): void {
   ipcMain.handle(IPC.VAULT_DELETE, async (_event, vaultPath: string) => {
     try {
       await deleteVault(vaultPath, await vaultFileContext());
+      await hardwareKeyManager.dropOldOsKeys();
       pinStore.clear(vaultPath);
       await failedUnlocks.remove(vaultPath).catch(() => {});
       sessionGuard.vaultDeleted(vaultPath);
