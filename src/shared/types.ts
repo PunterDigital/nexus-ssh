@@ -281,6 +281,23 @@ export interface HostKeyPrompt {
   keyType: string;
   fingerprint: string;
   status: 'new' | 'changed';
+  /** The keys saved for this server so far, when it now shows another one. */
+  saved: SavedHostKey[];
+}
+
+export interface SavedHostKey {
+  keyType: string;
+  fingerprint: string;
+}
+
+/** A saved server key as the settings list it. */
+export interface KnownHostEntry extends SavedHostKey {
+  id: string;
+  hostname: string;
+  port: number;
+  /** When it was first accepted. */
+  firstSeen: string;
+  trusted: boolean;
 }
 
 // --- SFTP Types ---

@@ -650,7 +650,10 @@ export async function findKnownHost(hostname: string, port: number): Promise<Kno
   return rows.map((r) => mapKnownHostRow(r)!);
 }
 
-export async function upsertKnownHost(data: {
+/**
+ * Trust this key for the server, in place of every other key saved for it (#7491).
+ */
+export async function replaceKnownHost(data: {
   hostname: string;
   port: number;
   key_type: string;
@@ -668,7 +671,7 @@ export async function upsertKnownHost(data: {
   if (existing) {
     id = existing.id;
     await dbRun(
-      `UPDATE known_hosts SET public_key = ?, last_seen = ? WHERE id = ?`,
+      `UPDATE known_hosts SET public_key = ?, last_seen = ?, trusted = 1 WHERE id = ?`,
       [data.public_key, now, id],
     );
   } else {
@@ -679,6 +682,13 @@ export async function upsertKnownHost(data: {
       [id, data.hostname, data.port, data.key_type, data.public_key, now, now],
     );
   }
+
+  // After the new one is in, so the server is never without a saved key in between.
+  await dbRun('DELETE FROM known_hosts WHERE hostname = ? AND port = ? AND id != ?', [
+    data.hostname,
+    data.port,
+    id,
+  ]);
 
   const row = await dbGet<KnownHostRow>('SELECT * FROM known_hosts WHERE id = ?', [id]);
   return mapKnownHostRow(row)!;

@@ -86,6 +86,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   accepts every key (the bug fixed in #2553). Unknown/changed keys go to the renderer via
   `ssh:host-key-prompt` → `HostKeyPromptHost` (portal, above other dialogs) → `ssh:host-key-response`.
   The ssh2 `readyTimeout` (`HANDSHAKE_TIMEOUT_MS`, 60 s) includes the time the prompt is open.
+  "Always Accept" keeps one key per server (`replaceKnownHost`, #7491); a changed key shows the saved
+  fingerprint next to the new one. Saved keys are listed in Settings → General (`SavedServerKeys`).
+  `tests/fixtures/memory-vault.ts` runs `crud.ts` on the real tables without SQLCipher.
 - Vault sync over SFTP (`src/main/sync/backends/sftp.ts`) checks host keys too, but background
   syncs can't prompt: they use `createPinnedHostVerifier` (known_hosts only; unknown/changed key →
   clear error). Only the sync settings' Test Connection (`connect(config, { interactive: true })`)
@@ -179,7 +182,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   only session tabs (`role="tab"` in the "Open sessions" tablist; close buttons are "Close <label>"),
   Lock and Settings. Sidebar width/collapsed persist in app settings. The global `.input` class sets
   `width: 100%` (unlayered, so it beats `w-*`): size inputs with a wrapper. One terminal tab per
-  host (`connectSession` reuses an open one), so E2E needing N tabs creates N hosts.
+  host (`connectSession` reuses an open one that went to the host's current address,
+  `lib/host-address.ts`, #7496), so E2E needing N tabs creates N hosts. A session keeps the address it
+  connected with (`ssh.connect` / `reconnect` return it): use that, not the host's, for anything about it.
 - Locking (#7432, #7436, #7438, #7447). Every lock goes through `vaultEngine.requestLock()`, which counts:
   code that closes and reopens the vault itself (sync pull, password change) or is still opening it
   compares `lockRequests()` and leaves the vault locked if it moved. Use `lock()` only for such an own reopen.

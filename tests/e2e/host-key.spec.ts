@@ -95,4 +95,39 @@ test('an unknown host key is asked about; Reject blocks it, Always Accept rememb
   await hostCard.click();
   await expect(page.getByTitle('Click to edit path')).toHaveCount(2, { timeout: 30_000 });
   await expect(unknownKey).toBeHidden();
+
+  // 4. The server comes back with another key: both fingerprints are shown (#7491)
+  for (const name of [/^Close E2E Test Server \(SFTP\)/, /^Close E2E Test Server/])
+    await page.getByRole('button', { name }).first().click();
+  const savedKeys = page.getByRole('list', { name: 'Saved server keys' }).getByRole('listitem');
+  const openKeys = async () => {
+    await page.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'General', exact: true }).click();
+  };
+  await openKeys();
+  await expect(savedKeys).toHaveCount(1);
+  const oldPrint = (await savedKeys.getByText(/SHA256:/).textContent())!;
+  const { port } = server;
+  await server.close();
+  server = await startTestServer({ root: remoteDir, port });
+
+  await page.getByRole('button', { name: 'Hosts', exact: true }).first().click();
+  await hostCard.click();
+  await expect(page.getByText('WARNING: Host Key Changed!')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(oldPrint)).toBeVisible();
+  await expect(page.getByText(/SHA256:/)).toHaveCount(2);
+  await page.getByRole('button', { name: 'Always Accept' }).click();
+  await expect(connected).toBeVisible({ timeout: 30_000 });
+
+  // 5. Only the new key is left; once it is removed, the server is unknown again
+  await openKeys();
+  await expect(savedKeys).toHaveCount(1);
+  await expect(savedKeys).not.toContainText(oldPrint);
+  await savedKeys.getByRole('button', { name: /^Remove the saved key of/ }).click();
+  await expect(page.getByText('No server keys saved yet')).toBeVisible();
+  await page.getByRole('button', { name: /^Close E2E Test Server/ }).first().click();
+  await page.getByRole('button', { name: 'Hosts', exact: true }).first().click();
+  await hostCard.click();
+  await expect(unknownKey).toBeVisible({ timeout: 15_000 });
+  await page.getByRole('button', { name: 'Reject' }).click();
 });

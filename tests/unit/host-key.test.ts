@@ -30,12 +30,13 @@ vi.mock('electron', () => ({
 vi.mock('../../src/main/vault/crud', () => ({
   findKnownHost: async (hostname: string, port: number) =>
     fake.known.filter((k) => k.hostname === hostname && k.port === port),
-  upsertKnownHost: async (e: {
+  replaceKnownHost: async (e: {
     hostname: string;
     port: number;
     key_type: string;
     public_key: string;
   }) => {
+    fake.known = fake.known.filter((k) => k.hostname !== e.hostname || k.port !== e.port);
     fake.known.push({
       ...e,
       id: `kh-${fake.known.length}`,
@@ -185,6 +186,10 @@ describe('host-key verification over a real SSH handshake', () => {
     expect(await connect().result).toBeInstanceOf(Error);
     expect(prompts).toHaveLength(1);
     expect(prompts[0].status).toBe('changed');
+    // Both fingerprints are there to compare (#7491)
+    const saved = fingerprint(Buffer.from(fake.known[0].public_key, 'base64'));
+    expect(prompts[0].saved).toEqual([{ keyType: 'ssh-ed25519', fingerprint: saved }]);
+    expect(prompts[0].fingerprint).not.toBe(saved);
   });
 
   it('dismissing an open prompt closes it in the renderer and refuses the key', async () => {

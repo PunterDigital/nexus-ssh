@@ -3,6 +3,7 @@ import type {
   ConnectedSession,
   HostKeyPrompt,
   HostKeyVerification,
+  KnownHostEntry,
   SSHCloseInfo,
   SyncResult,
   UpdateStatus,
@@ -145,7 +146,7 @@ const nexusAPI = {
     getHostTags: (hostId: string) => call('host-tags:get', hostId),
   },
   knownHosts: {
-    list: () => call('known-hosts:list'),
+    list: () => call<KnownHostEntry[]>('known-hosts:list'),
     delete: (id: string) => call('known-hosts:delete', id),
     trust: (id: string, trusted: boolean) => call('known-hosts:trust', id, trusted),
   },

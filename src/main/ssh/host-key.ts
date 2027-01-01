@@ -36,9 +36,14 @@ export function keyType(key: Buffer): string {
   }
 }
 
+/** The fingerprint of a key saved in known_hosts. */
+export const savedFingerprint = ({ public_key }: Pick<KnownHost, 'public_key'>): string =>
+  fingerprint(Buffer.from(public_key, 'base64'));
+
 export interface HostKeyDeps {
   findKnownHosts: (hostname: string, port: number) => Promise<KnownHost[]>;
   ask: (prompt: Omit<HostKeyPrompt, 'id'>) => Promise<HostKeyVerification>;
+  /** Trust this key from now on, in place of any other saved for the server (#7491). */
   remember: (entry: {
     hostname: string;
     port: number;
@@ -65,6 +70,7 @@ export async function checkHostKey(
     keyType: type,
     fingerprint: fingerprint(key),
     status: known.length > 0 ? 'changed' : 'new',
+    saved: known.map((kh) => ({ keyType: kh.key_type, fingerprint: savedFingerprint(kh) })),
   });
 
   if (answer === 'always') {
@@ -145,7 +151,7 @@ export function createHostVerifier(hostname: string, port: number) {
     // manager (and its unit tests) shouldn't need just to be imported.
     findKnownHosts: async (hostname, port) =>
       (await import('../vault/crud')).findKnownHost(hostname, port),
-    remember: async (entry) => (await import('../vault/crud')).upsertKnownHost(entry),
+    remember: async (entry) => (await import('../vault/crud')).replaceKnownHost(entry),
     ask: (prompt) => {
       const { id, answer } = hostKeyPrompter.ask(prompt);
       promptId = id;

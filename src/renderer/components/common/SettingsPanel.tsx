@@ -39,6 +39,7 @@ import {
   type SecurityTimeout,
 } from '../../../shared/security-timeouts';
 import { Icon } from './Icon';
+import { SavedServerKeys } from './SavedServerKeys';
 
 // ============================================================
 // SettingsPanel — the Settings view: section navigation on the left, the section on the right
@@ -356,6 +357,10 @@ export const SettingsPanel: React.FC = () => {
                 >
                   <PinUnlockControls />
                 </SettingRow>
+              </SettingsGroup>
+
+              <SettingsGroup title="Saved server keys">
+                <SavedServerKeys />
               </SettingsGroup>
 
               <SettingsGroup title="Storage">

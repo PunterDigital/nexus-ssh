@@ -4,6 +4,8 @@
 
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/constants';
+import type { KnownHostEntry } from '../../shared/types';
+import { savedFingerprint } from '../ssh/host-key';
 import * as crud from '../vault/crud';
 
 /** Wrap a handler result in a standardised envelope. */
@@ -226,7 +228,20 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.KNOWN_HOSTS_LIST, async () => {
     try {
-      return ok(await crud.listKnownHosts());
+      const known = await crud.listKnownHosts();
+      return ok(
+        known.map(
+          (k): KnownHostEntry => ({
+            id: k.id,
+            hostname: k.hostname,
+            port: k.port,
+            keyType: k.key_type,
+            fingerprint: savedFingerprint(k),
+            firstSeen: k.first_seen,
+            trusted: k.trusted,
+          }),
+        ),
+      );
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }

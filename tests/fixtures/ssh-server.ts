@@ -22,6 +22,8 @@ export interface TestServerOptions {
   root: string;
   username?: string;
   password?: string;
+  /** Listen here instead of on a free port: a server that came back with another host key. */
+  port?: number;
   /** Delay before acknowledging each SFTP WRITE (slows uploads). */
   writeDelayMs?: number;
   /** Delay before answering each SFTP READ (slows downloads). */
@@ -173,7 +175,7 @@ export async function startTestServer(opts: TestServerOptions): Promise<TestServ
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  await new Promise<void>((resolve) => server.listen(opts.port ?? 0, '127.0.0.1', () => resolve()));
   const { port } = server.address() as { port: number };
 
   return {
