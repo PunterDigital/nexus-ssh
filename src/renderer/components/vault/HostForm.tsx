@@ -6,6 +6,8 @@ import { Button, Dialog, Field, Input, PasswordInput, Select, Textarea, cx } fro
 import type { SelectOption } from '../ui';
 import { useVaultStore } from '../../stores/vault-store';
 import { useUIStore } from '../../stores/ui-store';
+import { useTerminalStore } from '../../stores/terminal-store';
+import { addressText, wentToHost } from '../../lib/host-address';
 import type { Host, OSType, Tag } from '../../../shared/types';
 
 // ============================================================
@@ -229,6 +231,18 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
     }
   };
 
+  /** A changed address only counts for new connections (#7496). */
+  const sayWhenSessionIsElsewhere = (saved: Host) => {
+    const elsewhere = useTerminalStore
+      .getState()
+      .sessions.find((s) => s.hostId === saved.id && s.connected && !wentToHost(s, saved, groups));
+    if (!elsewhere) return;
+    addNotification(
+      'warning',
+      `${saved.label} still has an open session on ${addressText(elsewhere)}. Connect again to use the new address.`,
+    );
+  };
+
   const handleSave = async () => {
     if (!validate()) return;
     const vaultId = host?.vault_id ?? selectedVaultId;
@@ -265,6 +279,7 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
       if (host || form.tagIds.length > 0) {
         await window.nexus.tags.setHostTags(hostId, form.tagIds);
       }
+      if (host) sayWhenSessionIsElsewhere({ ...host, ...payload });
       onClose();
     } catch (err) {
       setSaveError((err as Error).message);

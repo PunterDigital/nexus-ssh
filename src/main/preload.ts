@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { HostKeyPrompt, HostKeyVerification, SSHCloseInfo, SyncResult, UpdateStatus } from '../shared/types';
+import type {
+  ConnectedSession,
+  HostKeyPrompt,
+  HostKeyVerification,
+  SSHCloseInfo,
+  SyncResult,
+  UpdateStatus,
+} from '../shared/types';
 
 /**
  * Nexus preload script.
@@ -145,8 +152,7 @@ const nexusAPI = {
 
   // ── SSH ────────────────────────────────────────────────────
   ssh: {
-    connect: (hostId: string) =>
-      call('ssh:connect', hostId),
+    connect: (hostId: string) => call<ConnectedSession>('ssh:connect', hostId),
     testConnect: (opts: { hostname: string; port: number; username: string; password?: string; keyId?: string }) =>
       call('ssh:test-connect', opts),
     markReady: (sessionId: string) => call<string>('ssh:mark-ready', sessionId),
@@ -169,7 +175,7 @@ const nexusAPI = {
       };
     },
     /** Connect a dropped terminal session again under the same id (#4322). */
-    reconnect: (sessionId: string) => call<string>('ssh:reconnect', sessionId),
+    reconnect: (sessionId: string) => call<ConnectedSession>('ssh:reconnect', sessionId),
     /** A session ended on its own: the shell exited or the connection was lost. */
     onClose: (callback: (info: SSHCloseInfo) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: SSHCloseInfo) => callback(payload);

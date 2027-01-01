@@ -244,10 +244,16 @@ export interface SSHSession {
   colour: string | null;
   connected: boolean;
   status: SSHSessionStatus;
+  /** The address this session connected with. The host may have been edited since (#7496). */
   hostname?: string;
+  port?: number;
+  username?: string;
   error?: string | null;
   startedAt: string;
 }
+
+/** A session that just connected, and the address it went to. */
+export type ConnectedSession = Required<Pick<SSHSession, 'id' | 'hostname' | 'port' | 'username'>>;
 
 /**
  * Why a terminal session closed (#4322). `exit`: the remote shell ended (the user typed `exit`, or

@@ -39,7 +39,7 @@ vi.mock('../../src/main/ssh/host-key', () => ({
   createHostVerifier: vi.fn(),
 }));
 const crud = vi.hoisted(() => ({
-  resolveCredentials: vi.fn(async () => ({})),
+  resolveCredentials: vi.fn(async () => ({ hostname: 'web.test', port: 22, username: 'ops' })),
   getHost: vi.fn(async () => ({ id: 'h1', label: 'web', colour: null })),
   updateLastConnected: vi.fn(async () => {}),
 }));
@@ -174,7 +174,10 @@ describe('a lock while a session connects', () => {
   it('keeps a dropped session that reconnects behind the lock screen: its tab is still there', async () => {
     during(() => sessionGuard.hide());
     crud.updateLastConnected.mockRejectedValueOnce(new Error('Vault is locked'));
-    expect(await call(IPC.SSH_RECONNECT, 's1')).toEqual({ success: true, data: 's1' });
+    expect(await call(IPC.SSH_RECONNECT, 's1')).toEqual({
+      success: true,
+      data: { id: 's1', hostname: 'web.test', port: 22, username: 'ops' },
+    });
     expect(ssh.disconnect).not.toHaveBeenCalled();
   });
 });

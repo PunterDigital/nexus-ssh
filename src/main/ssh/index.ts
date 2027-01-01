@@ -23,6 +23,9 @@ interface SSHSessionState {
   hostId: string;
   label: string;
   colour: string | null;
+  hostname: string;
+  port: number;
+  username: string;
   client: Client;
   channel: ClientChannel | null;
   connected: boolean;
@@ -118,6 +121,9 @@ class SSHManager {
       hostId,
       label,
       colour,
+      hostname: credentials.hostname,
+      port: credentials.port,
+      username: credentials.username,
       client,
       channel: null,
       connected: false,
@@ -368,6 +374,9 @@ class SSHManager {
         colour: s.colour,
         connected: s.connected,
         status: s.connected ? 'connected' : 'disconnected',
+        hostname: s.hostname,
+        port: s.port,
+        username: s.username,
         startedAt: s.startedAt,
       });
     }
