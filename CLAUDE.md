@@ -12,8 +12,11 @@ Design doc: `ssh-client-spec.md` (read the relevant section before changing a fe
   `hardware-key/index.ts` uses only the async `safeStorage` calls (#4377; the sync ones are
   deprecated in 45 and removed in 46). `decryptStringAsync` reads files the old `encryptString`
   wrote, and a `shouldReEncrypt` result rewrites the file (temp file + rename). On Windows a record is
-  stored only once Electron's key is in `Local State` (`os-key.ts`, #8864): on the very first start that takes
-  ~10 s, and a key that was never saved leaves a record nobody can read. So hardware-key specs on a new profile wait too. Electron prints
+  stored only once the key in use is known to be in `Local State` (`os-key.ts`, #8864, #9028): Electron makes a new
+  key at the first start, and also when Windows can't open the saved one (a password reset, a copied profile), and
+  saves it ~10 s later. A key that was never saved leaves a record nobody can read. So adding a key waits for a changed
+  key on disk or 15 s after the start, and hardware-key specs wait too. A new record is read back before it replaces
+  the old file. `hardwareKey.status` says `unreadable` for a record this PC can't read; nothing deletes it by itself. Electron prints
   `(electron) '…' is deprecated` on the main process stderr: `hardware-key.spec.ts` fails on it.
   The WebAuthn ceremony needs a real key, so that spec hands main a fixed PRF output through
   `window.nexus.hardwareKey.*`. `window.nexus.vault.isUnlocked` has no handler: use `vault.current()`.
@@ -226,6 +229,10 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
 - Lock screen (#2366): `LockScreen` + `CreateVaultDialog` share `vault/LockLayout.tsx` (backdrop that
   scrolls when the window is short, card, logo, error). `Button` defaults to `secondary`: pass
   `variant="primary"` for the main action.
+- Hardware key next to a master password (#9104): Settings → General → Security (`vault/HardwareKeyControls.tsx`).
+  Removing asks for the master password, because that has to open the vault from then on. A vault without a `.salt`
+  opens with its key only: no second key, and no removing. Whether there is a password is read from the `.salt`,
+  not from the record.
 - PIN unlock (#2653): Settings → General → Security → "PIN unlock" (`PinUnlockControls` +
   `PinSetupDialog`) for the open vault. Main (`src/main/vault/pin-unlock.ts`, no Electron imports,
   unit-tested; `ipc/pin-handlers.ts`) wraps the vault key *and* the master password (so a sync pull
@@ -413,6 +420,9 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
   once the own record unlocks, `<name>.hwkey` is deleted if it holds the same data. The migration
   never deletes another folder's record (a copy of the vault may be there). Rename never overwrites an
   existing `<new>.hwkey` (another vault's, possibly); delete trashes both names.
+  Removing a key (Settings, or a password change without a touch) deletes only the vault's own record and leaves
+  `<own name>.own-only`, so the vault no longer finds a shared one (#9105). It is ignored without a `.salt`: then a
+  record is the only way in.
   `tests/e2e/hardware-key-records.spec.ts` covers two same-named vaults and the migration on a
   copied profile. Test profiles can set `NEXUS_TRASH_DIR` to move them
   into a folder instead of the real Recycle Bin. Sync settings live inside the `.db`.

@@ -16,6 +16,7 @@ import type {
   SyncResult,
   UpdateStatus,
 } from '../shared/types';
+import type { HardwareKeyStatus } from '../shared/hardware-key';
 import type { SecurityEvent } from '../shared/security-events';
 
 /**
@@ -78,6 +79,7 @@ const nexusAPI = {
   // ── Hardware key (FIDO2/WebAuthn PRF) ─────────────────────
   hardwareKey: {
     has: (vaultPath: string) => call<boolean>('hwkey:has', vaultPath),
+    status: (vaultPath: string) => call<HardwareKeyStatus>('hwkey:status', vaultPath),
     getInfo: (vaultPath: string) =>
       call<{
         credentialId: string;
@@ -87,7 +89,9 @@ const nexusAPI = {
         passwordless: boolean;
         userVerification: 'preferred' | 'discouraged';
       }>('hwkey:get-info', vaultPath),
+    /** Add a key to the open vault, which has to be the one at `vaultPath` if that is given. */
     setup: (payload: {
+      vaultPath?: string;
       credentialId: string;
       prfSalt: string;
       prfOutput: string;
@@ -106,7 +110,8 @@ const nexusAPI = {
     }) => call<string>('hwkey:create-passwordless', payload),
     unlock: (payload: { vaultPath: string; prfOutput: string }) =>
       call<string>('hwkey:unlock', payload),
-    remove: (vaultPath: string) => call('hwkey:remove', vaultPath),
+    /** Remove the key from the open vault. Its master password has to open it from then on. */
+    remove: (vaultPath: string, password: string) => call('hwkey:remove', vaultPath, password),
   },
 
   // ── PIN quick-unlock (#2653) ──────────────────────────────

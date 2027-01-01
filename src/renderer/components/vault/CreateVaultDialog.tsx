@@ -18,6 +18,7 @@ import {
 
 /** macOS enrols hardware keys touch-only (#6042): Electron there can't ask for a PIN. */
 const IS_MAC = isMacPlatform(typeof navigator === 'undefined' ? undefined : navigator.platform);
+const ACCOUNT = IS_MAC ? 'Mac account' : 'Windows account';
 
 // Strength colours are status tokens, so they follow the theme.
 const STRENGTH_TEXT: Record<PasswordStrength, string> = {
@@ -195,16 +196,24 @@ export function CreateVaultDialog({
           </label>
 
           {useHardwareKey ? (
-            <p className="rounded-md bg-surface-sunken px-3 py-2 text-body-sm text-fg-secondary">
-              When you click{' '}
-              <strong className="font-semibold text-fg">Create with Hardware Key</strong>,
-              you'll be asked to insert and touch your security key. The key&apos;s PRF
-              extension produces the encryption secret — losing the key means losing the
-              vault, so consider enrolling a backup key later.
-              {IS_MAC
-                ? " On macOS you'll only be asked to touch the key, not for its PIN."
-                : null}
-            </p>
+            <div className="flex flex-col gap-2 rounded-md bg-surface-sunken px-3 py-2 text-body-sm text-fg-secondary">
+              <p>
+                When you click{' '}
+                <strong className="font-semibold text-fg">Create with Hardware Key</strong>,
+                you'll be asked to insert and touch your security key. The key&apos;s PRF
+                extension produces the encryption secret — losing the key means losing the
+                vault.
+                {IS_MAC
+                  ? " On macOS you'll only be asked to touch the key, not for its PIN."
+                  : null}
+              </p>
+              <p>
+                <strong className="font-semibold text-fg">It also needs your {ACCOUNT} on this computer.</strong>{' '}
+                If that account is removed or its password is reset, or you move to another computer, this
+                vault can&apos;t be opened any more. To avoid that, use a master password and add the key in
+                Settings afterwards.
+              </p>
+            </div>
           ) : (
             <>
               <Field

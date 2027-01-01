@@ -42,9 +42,11 @@ let root: string;
 let dir: string;
 let db: string;
 let records: Map<string, Record>;
+let ownOnly: Set<string>;
 let calls: string[];
 let syncs: Array<SyncResult | null | Error>;
 let setupFails: boolean;
+let storageFails: boolean;
 let parts: ChangePasswordParts;
 
 const run = (sql: string) =>
@@ -85,14 +87,19 @@ beforeEach(async () => {
   mkdirSync(dir);
   db = path.join(dir, 'work.db');
   records = new Map();
+  ownOnly = new Set();
   calls = [];
   syncs = [null, null];
   setupFails = false;
+  storageFails = false;
   parts = {
     vault: vaultEngine,
     hardwareKey: {
       ownRecordId: (p) => `own ${p}`,
-      findRecord: async (p) => (records.has(`own ${p}`) ? `own ${p}` : records.has('work') ? 'work' : null),
+      findRecord: async (p) => {
+        if (records.has(`own ${p}`)) return `own ${p}`;
+        return records.has('work') && !ownOnly.has(p) ? 'work' : null;
+      },
       getCredentialInfo: async () => ({
         credentialId: 'c',
         prfSalt: 's',
@@ -106,12 +113,18 @@ beforeEach(async () => {
         if (!record.prf.equals(prf)) throw new Error('Hardware key did not produce the expected secret.');
         return Buffer.from(record.key);
       },
+      requireStorage: async () => {
+        if (storageFails) throw new Error('no safe storage');
+      },
       setup: async ({ vaultId, dbKey, prfOutput }) => {
         calls.push('record stored');
         if (setupFails) throw new Error('no storage');
         records.set(vaultId, { key: Buffer.from(dbKey), prf: Buffer.from(prfOutput), made: new Date() });
       },
-      removeForVault: async (_p, id) => void records.delete(id),
+      removeForVault: async (p) => {
+        ownOnly.add(p);
+        records.delete(`own ${p}`);
+      },
     },
     clearPin: () => void calls.push('pin off'),
     alone: (task) => task(),
@@ -406,11 +419,21 @@ describe('changing the master password (#7449)', { timeout: 120_000 }, () => {
       expect(records.size).toBe(0);
     });
 
-    it('a record under a name other vaults share is never removed', async () => {
+    it('touched, but nothing can be stored safely now: nothing changes', async () => {
+      const before = filesIn(dir);
+      storageFails = true;
+      await expect(change(PRF.toString('base64'))).rejects.toThrow('no safe storage');
+      expect(filesIn(dir)).toEqual(before);
+      expect(records.size).toBe(1);
+    });
+
+    it('a record under a name other vaults share stays, and is off for this vault (#9105)', async () => {
       records.set('work', records.get(own())!);
       records.delete(own());
-      await change();
+      expect(await change()).toMatchObject({ hardwareKey: 'off' });
       expect([...records.keys()]).toEqual(['work']);
+      expect(await parts.hardwareKey.findRecord(db)).toBeNull();
+      expect(await parts.hardwareKey.findRecord(path.join(root, 'other', 'work.db'))).toBe('work');
     });
 
     it('after a stop, the next unlock turns an old record off and keeps a new one', async () => {
@@ -429,6 +452,17 @@ describe('changing the master password (#7449)', { timeout: 120_000 }, () => {
         records.set(`own ${vault}`, { key: Buffer.alloc(32), prf: PRF, made: when });
         expect(await unlock(vault, NEW)).toBe(true);
         expect(records.has(`own ${vault}`), made).toBe(made === 'after');
+
+        // The same for a shared record, which stays for the others.
+        if (made === 'before') {
+          cpSync(path.join(root, 'stopped-after'), path.join(root, 'stopped-shared'), { recursive: true, preserveTimestamps: true });
+          const shared = path.join(root, 'stopped-shared', 'work.db');
+          records.set('work', { key: Buffer.alloc(32), prf: PRF, made: when });
+          expect(await parts.hardwareKey.findRecord(shared)).toBe('work');
+          expect(await unlock(shared, NEW)).toBe(true);
+          expect(await parts.hardwareKey.findRecord(shared)).toBeNull();
+          expect(records.has('work')).toBe(true);
+        }
       }
     });
   });

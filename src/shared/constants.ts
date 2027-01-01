@@ -66,6 +66,7 @@ export const IPC = {
 
   // Hardware key (FIDO2/WebAuthn PRF) unlock
   HWKEY_HAS: 'hwkey:has',
+  HWKEY_STATUS: 'hwkey:status',
   HWKEY_GET_INFO: 'hwkey:get-info',
   HWKEY_SETUP: 'hwkey:setup',
   HWKEY_CREATE_PASSWORDLESS: 'hwkey:create-passwordless',

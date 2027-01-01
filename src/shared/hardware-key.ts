@@ -12,6 +12,16 @@
  */
 export type HardwareKeyUserVerification = 'preferred' | 'discouraged';
 
+/** Whether a vault can be opened with a hardware key (#9028). */
+export interface HardwareKeyStatus {
+  /** `unreadable`: there is a record, but this computer can't read it (any more). */
+  state: 'none' | 'ready' | 'unreadable';
+  /** The vault has no master password: the key is the only way in. */
+  passwordless: boolean;
+  /** Why it can't be read. */
+  problem?: string;
+}
+
 /**
  * Records written before #6042 have no mode: they were all enrolled with
  * `preferred`, so that is what anything unknown or missing means.

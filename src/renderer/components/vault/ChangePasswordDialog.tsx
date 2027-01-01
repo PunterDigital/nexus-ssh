@@ -27,16 +27,16 @@ export function ChangePasswordControl(): React.ReactElement {
     void (async () => {
       const current = await window.nexus.vault.current();
       let state: HardwareKeyState = 'none';
-      if (current && (await window.nexus.hardwareKey.has(current))) {
-        const info = await window.nexus.hardwareKey.getInfo(current);
-        state = info.passwordless ? 'only-way-in' : 'set-up';
+      if (current) {
+        const key = await window.nexus.hardwareKey.status(current);
+        if (key.passwordless) state = 'only-way-in';
+        else if (key.state === 'ready') state = 'set-up'; // one that can't be read can't be kept either
       }
       if (gone) return;
       setVaultPath(current);
       setHardwareKey(state);
     })().catch(() => {
-      // Its record can't be read: the key can't be kept, and the dialog says so.
-      if (!gone) setHardwareKey('set-up');
+      if (!gone) setHardwareKey('none');
     });
     return () => {
       gone = true;

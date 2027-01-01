@@ -17,6 +17,9 @@
 // has unlocked the vault once, and the old file is deleted only after
 // the copy has unlocked it too (hardware-key/index.ts).
 //
+// A record found by 2 or 3 may belong to another vault. Once it is known not to open this one,
+// an empty `<file name>.<hash of its folder>.own-only` file says to look for 1 only (#9105).
+//
 // No Electron imports: unit-tested, and used by vault/manage.ts.
 // ============================================================
 
@@ -25,6 +28,7 @@ import path from 'path';
 import { VAULT_FILE_EXTENSION } from '../../shared/constants';
 
 export const HWKEY_EXTENSION = '.hwkey';
+const OWN_ONLY_EXTENSION = '.own-only';
 
 /** Hex characters of the folder hash in a record name. */
 const HASH_LENGTH = 12;
@@ -51,6 +55,11 @@ export function folderHash(vaultPath: string, platform: NodeJS.Platform = proces
 /** The record id (file name without `.hwkey`) a vault's hardware-key data is written under. */
 export function recordId(vaultPath: string, platform: NodeJS.Platform = process.platform): string {
   return `${vaultBaseName(vaultPath)}.${folderHash(vaultPath, platform)}`;
+}
+
+/** The file that says only the vault's own record counts (#9105). */
+export function ownOnlyFileName(vaultPath: string, platform: NodeJS.Platform = process.platform): string {
+  return `${recordId(vaultPath, platform)}${OWN_ONLY_EXTENSION}`;
 }
 
 /** The record id v0.6.0 and earlier used: the vault's file name only. */

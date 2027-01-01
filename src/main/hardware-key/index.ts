@@ -25,10 +25,12 @@ import * as path from 'path';
 const sodium = require('libsodium-wrappers-sumo');
 import * as kdf from '../kdf';
 import { waitForSavedOsKey } from './os-key';
-import { HWKEY_EXTENSION, legacyRecordId, recordCandidates, recordId } from './record-names';
+import { HWKEY_EXTENSION, legacyRecordId, ownOnlyFileName, recordCandidates, recordId } from './record-names';
+import { VAULT_SALT_EXTENSION } from '../../shared/constants';
 import {
   normalizeUserVerification,
   type HardwareKeyUserVerification,
+  type HardwareKeyStatus,
 } from '../../shared/hardware-key';
 
 export interface HardwareKeyCredentialInfo {
@@ -74,11 +76,45 @@ function ensureDir(): void {
 /**
  * Write through a temp file and rename, so a crash mid-write can't leave a
  * truncated .hwkey (for a passwordless vault that file is the only way in).
+ * `check` gets what is on the disk before it takes the place of the old file.
  */
-async function writeAtomic(filePath: string, data: Buffer): Promise<void> {
+async function writeAtomic(filePath: string, data: Buffer, check?: (written: Buffer) => Promise<void>): Promise<void> {
   const tmp = `${filePath}.tmp`;
-  await fs.promises.writeFile(tmp, data);
-  await fs.promises.rename(tmp, filePath);
+  const handle = await fs.promises.open(tmp, 'w');
+  try {
+    await handle.writeFile(data);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  try {
+    await check?.(await fs.promises.readFile(tmp));
+    await fs.promises.rename(tmp, filePath);
+  } catch (err) {
+    await fs.promises.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+const SYSTEM = process.platform === 'win32' ? 'Windows' : 'The system';
+
+/** Encrypt, and make sure the result can be read again. */
+async function encryptChecked(data: string): Promise<Buffer> {
+  try {
+    const encrypted = await safeStorage.encryptStringAsync(data);
+    await requireReadable(encrypted, data);
+    return encrypted;
+  } catch (err) {
+    throw new Error(
+      `${SYSTEM} can't protect the hardware key's data right now, so it wasn't stored. Restart Nexus and try again.`,
+      { cause: err },
+    );
+  }
+}
+
+async function requireReadable(encrypted: Buffer, data: string): Promise<void> {
+  const { result } = await safeStorage.decryptStringAsync(encrypted);
+  if (result !== data) throw new Error("The stored hardware-key data doesn't read back.");
 }
 
 async function requireStorage(): Promise<void> {
@@ -86,14 +122,21 @@ async function requireStorage(): Promise<void> {
     throw new Error('OS encryption is not available. Cannot store hardware-key data securely.');
   }
   await waitForSavedOsKey(app.getPath('userData'));
+  await encryptChecked('check');
 }
 
 async function storeEncrypted(vaultId: string, data: string): Promise<void> {
   await requireStorage();
   ensureDir();
-  const encrypted = await safeStorage.encryptStringAsync(data);
-  await writeAtomic(getFilePath(vaultId), encrypted);
+  await writeAtomic(getFilePath(vaultId), await encryptChecked(data), (written) => requireReadable(written, data));
 }
+
+/** Electron's own text only says that decrypting failed (#9028). */
+const UNREADABLE =
+  process.platform === 'win32'
+    ? "Nexus can't read this vault's hardware key data. Windows protects it for your account on this PC, " +
+      'and can lose access to it after a password reset or when the files come from another PC. Nothing was deleted.'
+    : "Nexus can't read this vault's hardware key data. It is protected for your account on this computer. Nothing was deleted.";
 
 async function loadEncrypted(vaultId: string): Promise<string | null> {
   const filePath = getFilePath(vaultId);
@@ -102,13 +145,15 @@ async function loadEncrypted(vaultId: string): Promise<string | null> {
     throw new Error('OS encryption is not available. Cannot read hardware-key data.');
   }
   const encrypted = await fs.promises.readFile(filePath);
-  const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(encrypted);
+  const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(encrypted).catch((err: unknown) => {
+    throw new Error(UNREADABLE, { cause: err });
+  });
   if (shouldReEncrypt) {
     // The OS key was rotated (or a stronger one is available): store the data
     // under the new key. If that fails, the old file still decrypts.
     try {
       await waitForSavedOsKey(app.getPath('userData'));
-      await writeAtomic(filePath, await safeStorage.encryptStringAsync(result));
+      await writeAtomic(filePath, await encryptChecked(result), (written) => requireReadable(written, result));
     } catch {
       /* keep the existing file */
     }
@@ -284,6 +329,7 @@ class HardwareKeyManager {
   /**
    * The record that unlocks this vault: its own path-named one, else the v0.6.0 file-name one,
    * else the only path-named one for this file name in another folder. Null when there is none.
+   * A vault with a master password whose key was removed looks for its own record only (#9105).
    */
   async findRecord(vaultPath: string): Promise<string | null> {
     let files: string[];
@@ -292,7 +338,30 @@ class HardwareKeyManager {
     } catch {
       return null;
     }
-    return recordCandidates(vaultPath, files)[0] ?? null;
+    const found = recordCandidates(vaultPath, files)[0] ?? null;
+    if (found === null || found === recordId(vaultPath)) return found;
+    // Without a master password a record is the only way in, so then every one is offered.
+    const skip = files.includes(ownOnlyFileName(vaultPath)) && this.hasPassword(vaultPath);
+    return skip ? null : found;
+  }
+
+  /** A vault without a salt has no master password: it opens with the hardware key only. */
+  hasPassword(vaultPath: string): boolean {
+    return fs.existsSync(vaultPath + VAULT_SALT_EXTENSION);
+  }
+
+  /** What the lock screen and Settings need to know. Never throws for a record that can't be read. */
+  async status(vaultPath: string): Promise<HardwareKeyStatus> {
+    const id = await this.findRecord(vaultPath);
+    if (!id) return { state: 'none', passwordless: false };
+    // Not from the record: a shared one can be of another vault, and some can't be read.
+    const passwordless = !this.hasPassword(vaultPath);
+    try {
+      if (!(await this.getCredentialInfo(id))) throw new Error('Stored hardware-key data is corrupted.');
+      return { state: 'ready', passwordless };
+    } catch (err) {
+      return { state: 'unreadable', passwordless, problem: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   /**
@@ -323,16 +392,22 @@ class HardwareKeyManager {
   }
 
   /**
-   * Remove the hardware key from a vault: the record `findRecord` returns, plus the old
-   * file-name record when it holds the same data.
+   * Remove the hardware key from a vault with a master password: its own record, plus the old
+   * file-name record when it holds the same data. Any other record may be the only way into another
+   * vault of the same name, so it stays, and this vault no longer looks at it (#9105).
    */
-  async removeForVault(vaultPath: string, foundId: string): Promise<void> {
+  async removeForVault(vaultPath: string): Promise<void> {
+    const own = recordId(vaultPath);
     const legacy = legacyRecordId(vaultPath);
-    if (foundId !== legacy && fs.existsSync(getFilePath(legacy))) {
-      const [found, old] = await Promise.all([loadEncrypted(foundId), loadEncrypted(legacy)]);
-      if (found !== null && found === old) deleteEncrypted(legacy);
+    ensureDir();
+    const noted = fs.promises.writeFile(path.join(getStoreDir(), ownOnlyFileName(vaultPath)), '');
+    if (!this.isSetup(own)) return noted;
+    await noted.catch(() => {}); // the own record goes either way
+    if (this.isSetup(legacy)) {
+      const [ownData, old] = await Promise.all([own, legacy].map((id) => loadEncrypted(id).catch(() => null)));
+      if (ownData !== null && ownData === old) deleteEncrypted(legacy);
     }
-    deleteEncrypted(foundId);
+    deleteEncrypted(own);
   }
 }
 
