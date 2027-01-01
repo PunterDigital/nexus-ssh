@@ -6,9 +6,10 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Host and group forms on the design system (#2366 part 2): inline validation that blocks the
 // save, create, edit, and a group whose defaults the host form shows as inherited. Runs at the
@@ -51,7 +52,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 const main = () => page.locator('main');

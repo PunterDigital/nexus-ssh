@@ -37,6 +37,7 @@ vi.mock('electron', () => {
 });
 
 import { getStoreDir, hardwareKeyManager } from '../../src/main/hardware-key/index';
+import { waitForSavedOsKey } from '../../src/main/hardware-key/os-key';
 import {
   folderHash,
   isPathRecordFor,
@@ -59,10 +60,15 @@ const info = {
 const setup = (vaultId = 'Vault') =>
   hardwareKeyManager.setup({ vaultId, dbKey: Buffer.from(dbKey), prfOutput: Buffer.from(prf), ...info });
 
+/** What Electron leaves in the profile on Windows once its key is saved (#8864). */
+const saveOsKey = () =>
+  writeFileSync(path.join(fake.userData, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: 'RFBBUEk=' } }));
+
 beforeEach(() => {
   fake.userData = mkdtempSync(path.join(tmpdir(), 'nexus-hwkey-'));
   fake.available = true;
   fake.generation = 2;
+  saveOsKey();
 });
 
 afterEach(() => {
@@ -141,6 +147,28 @@ describe('hardware-key store', () => {
     await setup();
     fake.available = false;
     await expect(hardwareKeyManager.getCredentialInfo('Vault')).rejects.toThrow('OS encryption is not available');
+  });
+
+  // #8864: a key that only exists in memory is gone after a crash, and the record with it.
+  it('waits on Windows until the encryption key is on disk', async () => {
+    const state = path.join(fake.userData, 'Local State');
+    let done = false;
+    writeFileSync(state, '{"os_crypt":{"audit_enabled":true}}');
+    const waiting = waitForSavedOsKey(fake.userData, 'win32').then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 250));
+    expect(done).toBe(false);
+    writeFileSync(state, '{"os_crypt":{"encr'); // half written
+    await new Promise((r) => setTimeout(r, 250));
+    expect(done).toBe(false);
+    saveOsKey();
+    await waiting;
+    expect(done).toBe(true);
+  });
+
+  it('gives up with a clear message when the key is never saved, and waits for nothing elsewhere', async () => {
+    rmSync(path.join(fake.userData, 'Local State'));
+    await expect(waitForSavedOsKey(fake.userData, 'win32', 150)).rejects.toThrow('Nothing was changed');
+    await expect(waitForSavedOsKey(fake.userData, 'darwin', 150)).resolves.toBeUndefined();
   });
 
   it('clear removes the unlock data', async () => {

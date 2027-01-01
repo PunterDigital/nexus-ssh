@@ -1,8 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Locator } from '@playwright/test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #5667: a 10,000-entry folder rendered 10,000 rows, and each row checked the selection with
 // an O(n) includes(), so a select-all was O(n²). The panes now render only the rows in view.
@@ -28,7 +29,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, localDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, localDir, remoteDir);
 });
 
 /** Time a synchronous keyboard/mouse event on `target` in the page, through React's commit. */

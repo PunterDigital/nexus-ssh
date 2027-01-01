@@ -1,9 +1,10 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #7504: main answers only the page that comes from the app's own local server. Isolated profile.
 const userDataDir = mkdtempSync(path.join(tmpdir(), 'nexus-e2e-page-'));
@@ -15,7 +16,7 @@ let other: http.Server | undefined;
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   other?.close();
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 test("only the app's own page can call the main process", async () => {

@@ -1,8 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #5004: with GPU acceleration on (the default), Electron 45 drew every glyph at 10 px in
 // cells sized for the real font. The WebGL addon sets its glyph font with a leading space,
@@ -25,7 +26,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 interface FontSet {

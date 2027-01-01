@@ -39,7 +39,6 @@ case "${1:-}" in
     rm -f "$stamp"
     pnpm install --frozen-lockfile
     node scripts/check-sqlcipher.mjs
-    pnpm build
     echo "== Intel (x64) SQLCipher binary next to the arm64 one"
     # Resolved by Node, not through .bin: pnpm leaves an old shim there when a patch moves the package.
     (
@@ -48,19 +47,25 @@ case "${1:-}" in
       ls lib/binding
     )
     node scripts/check-sqlcipher.mjs darwin-x64
+
+    echo "== E2E on a packaged test build (never published, #7478)"
+    pnpm build:test
+    pnpm exec electron-builder --mac --arm64 --dir --publish never "-c.directories.output=dist-test"
+    NEXUS_E2E_EXECUTABLE="$PWD/dist-test/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
+
+    echo "== The release build (checked, never started: it would open the real profile)"
+    pnpm build
     pnpm exec electron-builder --mac --publish never
 
     for app in dist-release/mac/Nexus.app dist-release/mac-arm64/Nexus.app; do
       echo "== $app ($(lipo -archs "$app/Contents/MacOS/Nexus"))"
+      node scripts/check-release-build.mjs "$app"
       node scripts/check-asar.mjs "$app/Contents/Resources/app.asar"
       icon=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app/Contents/Info.plist")
       cmp resources/icon.icns "$app/Contents/Resources/${icon%.icns}.icns"
       codesign --verify --deep --strict "$app"
     done
     for file in "${files[@]}"; do [ -s "$file" ] || { echo "Missing: $file" >&2; exit 1; }; done
-
-    echo "== E2E on the packaged app"
-    NEXUS_E2E_EXECUTABLE="$PWD/dist-release/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
 
     clean_tree
     echo "$version $commit" > "$stamp"

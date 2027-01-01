@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #5661: Argon2id moved to a worker thread and the change-password reopen reuses the new
 // key. The vault must still rekey, reopen with the new password after a restart, and refuse
@@ -22,7 +23,7 @@ const launch = (): Promise<ElectronApplication> =>
     },
   });
 
-test.afterAll(() => rmSync(userDataDir, { recursive: true, force: true }));
+test.afterAll(() => removeDirs(userDataDir));
 
 test('change password rekeys the vault: the new password opens it after a restart, the old one does not', async () => {
   const app = await launch();

@@ -11,12 +11,12 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #5610: a hostile SFTP server picks the names of the files it lists. A name with backslashes
 // must not turn a download into a write outside the chosen folder, and a download over an
@@ -55,8 +55,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, outerDir, remoteDir])
-    rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, outerDir, remoteDir);
 });
 
 const remoteFile = (page: Page, name: string) =>

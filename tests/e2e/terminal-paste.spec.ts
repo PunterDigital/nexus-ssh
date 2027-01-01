@@ -5,10 +5,11 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #7452: pasted text loses its control characters, and text with line breaks is shown first when
 // the shell doesn't use bracketed paste. Throwaway local server, isolated profile. The paste
@@ -28,7 +29,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 const paste = (page: Page, text: string) =>

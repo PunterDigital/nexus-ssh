@@ -4,10 +4,11 @@ import {
   _electron as electron,
   type ElectronApplication,
 } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Host-key trust on first use, through the UI, against a throwaway local SSH server
 // (never a real host) and an isolated profile.
@@ -26,8 +27,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, remoteDir])
-    rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 test('an unknown host key is asked about; Reject blocks it, Always Accept remembers it', async () => {

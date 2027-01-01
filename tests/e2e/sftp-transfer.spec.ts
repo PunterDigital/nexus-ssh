@@ -1,9 +1,10 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Drives the real app against a throwaway local SSH/SFTP server (never a real host),
 // with an isolated profile so a real vault is never touched.
@@ -35,7 +36,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, localDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, localDir, remoteDir);
 });
 
 test('SFTP upload can be paused and resumed, and the file arrives intact', async () => {

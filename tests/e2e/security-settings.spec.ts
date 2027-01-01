@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Security timeouts are saved in the vault; the main process must pick them up when they change
 // and again on the next unlock. Idle time can't be faked from here, so this drives the clipboard
@@ -23,7 +24,7 @@ const readClipboard = () => app!.evaluate(async ({ clipboard }) => clipboard.rea
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 test('a changed clipboard timeout applies at once and again after an unlock', async () => {

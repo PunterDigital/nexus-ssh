@@ -1,9 +1,10 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Update checks against a local fake of the GitHub "latest release" API. NEXUS_UPDATE_TEST_URL
 // puts the app in notify mode (the macOS flow) even in dev / with a test profile; without it a
@@ -30,7 +31,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   feed.close();
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 function launch(extraEnv: Record<string, string> = {}): Promise<ElectronApplication> {

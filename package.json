@@ -12,7 +12,8 @@
     "dev:renderer": "vite",
     "dev:electron": "node scripts/wait-for-vite.js && electron .",
     "build": "pnpm build:main && pnpm build:preload && pnpm build:renderer",
-    "build:main": "esbuild src/main/index.ts src/main/kdf/kdf-worker.ts --bundle --platform=node --outdir=dist/main --external:electron --external:ssh2 --external:@journeyapps/sqlcipher --external:basic-ftp --external:@aws-sdk/client-s3 --external:libsodium-wrappers-sumo --external:electron-updater --format=cjs --sourcemap",
+    "build:test": "pnpm build:main --define:__TEST_BUILD__=true && pnpm build:preload && pnpm build:renderer",
+    "build:main": "esbuild src/main/index.ts src/main/kdf/kdf-worker.ts --bundle --platform=node --outdir=dist/main --external:electron --external:ssh2 --external:@journeyapps/sqlcipher --external:basic-ftp --external:@aws-sdk/client-s3 --external:libsodium-wrappers-sumo --external:electron-updater --format=cjs --sourcemap --minify-syntax --define:__TEST_BUILD__=false",
     "build:preload": "esbuild src/main/preload.ts --bundle --platform=node --outdir=dist/main --external:electron --format=cjs --sourcemap",
     "build:renderer": "vite build",
     "check:bundle": "node scripts/check-bundle-size.mjs",
@@ -20,7 +21,7 @@
     "lint": "eslint src/ --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "test:e2e": "pnpm build && playwright test"
+    "test:e2e": "pnpm build:test && playwright test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1197.0",

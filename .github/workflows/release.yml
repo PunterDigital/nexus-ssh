@@ -34,6 +34,7 @@ jobs:
       - run: node scripts/check-sqlcipher.mjs
       - run: pnpm build
       - run: pnpm exec electron-builder --win --publish never
+      - run: node scripts/check-release-build.mjs dist-release/win-unpacked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-Windows
@@ -65,7 +66,6 @@ jobs:
           fi
       - run: pnpm install --frozen-lockfile
       - run: node scripts/check-sqlcipher.mjs
-      - run: pnpm build
       - name: Add the Intel (x64) SQLCipher binary alongside arm64
         working-directory: node_modules/@journeyapps/sqlcipher
         # Resolved by Node, not through .bin: pnpm leaves an old shim there when a patch moves the package.
@@ -73,18 +73,25 @@ jobs:
           node "$(node -p "require.resolve('@mapbox/node-pre-gyp/bin/node-pre-gyp', { paths: [process.cwd()] })")" install --target_arch=x64 --update-binary
           ls lib/binding
       - run: node scripts/check-sqlcipher.mjs darwin-x64
+      # CI has no macOS job, so the Mac app gets its checks here: the tests on a test build, which is never
+      # published, and then the release build, which is never started (#7478).
+      - run: pnpm build:test
+      - name: Test the macOS app
+        run: |
+          pnpm exec electron-builder --mac --arm64 --dir --publish never "-c.directories.output=dist-test"
+          NEXUS_E2E_EXECUTABLE="$PWD/dist-test/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
+      - run: pnpm build
       - run: pnpm exec electron-builder --mac --publish never
-      # CI has no macOS job, so the Mac app gets its checks here.
       - name: Check the macOS apps
         run: |
           for app in dist-release/mac/Nexus.app dist-release/mac-arm64/Nexus.app; do
             echo "== $app ($(lipo -archs "$app/Contents/MacOS/Nexus"))"
+            node scripts/check-release-build.mjs "$app"
             node scripts/check-asar.mjs "$app/Contents/Resources/app.asar"
             icon=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$app/Contents/Info.plist")
             cmp resources/icon.icns "$app/Contents/Resources/${icon%.icns}.icns"
             codesign --verify --deep --strict "$app"
           done
-          NEXUS_E2E_EXECUTABLE="$PWD/dist-release/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macOS

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 import { utils as sshUtils } from 'ssh2';
 import { isInsideRoot, isPermissionAllowed } from '../../src/main/security/paths';
@@ -17,11 +17,20 @@ const { generateKeyPairPem, keychainManager } = await import('../../src/main/key
 // #5612: hardening from the #5474 audit.
 
 describe('idle lock env gate', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('turns idle lock off only for a test profile', () => {
-    expect(idleLockDisabled({ NEXUS_DISABLE_IDLE_LOCK: '1', NEXUS_USER_DATA_DIR: 'C:/tmp/p' })).toBe(true);
-    expect(idleLockDisabled({ NEXUS_DISABLE_IDLE_LOCK: '1' })).toBe(false);
-    expect(idleLockDisabled({ NEXUS_USER_DATA_DIR: 'C:/tmp/p' })).toBe(false);
-    expect(idleLockDisabled({})).toBe(false);
+    vi.stubEnv('NEXUS_USER_DATA_DIR', '');
+    vi.stubEnv('NEXUS_DISABLE_IDLE_LOCK', '');
+    expect(idleLockDisabled()).toBe(false);
+    vi.stubEnv('NEXUS_DISABLE_IDLE_LOCK', '1');
+    expect(idleLockDisabled()).toBe(false);
+    vi.stubEnv('NEXUS_USER_DATA_DIR', 'C:/tmp/p');
+    expect(idleLockDisabled()).toBe(true);
+    vi.stubEnv('NEXUS_DISABLE_IDLE_LOCK', '');
+    expect(idleLockDisabled()).toBe(false);
   });
 });
 

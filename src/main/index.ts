@@ -21,7 +21,10 @@ import { getCSPHeader } from './security/csp';
 import { guardIpc } from './security/ipc-guard';
 import { isPermissionAllowed } from './security/paths';
 import { startRendererServer, type RendererServer } from './security/renderer-server';
+import { testHooks } from './test-hooks';
 import { setUpdaterWindow, startUpdateChecks } from './updater/index';
+
+const hooks = testHooks();
 
 // Start-up marks (#5665), printed for test profiles: main start → app ready → ready-to-show.
 const startedAt = process.hrtime.bigint();
@@ -29,7 +32,7 @@ const sinceStart = () => Number((process.hrtime.bigint() - startedAt) / 1_000_00
 const startupMarks: Array<[string, number]> = [];
 function markStartup(name: string): void {
   startupMarks.push([name, sinceStart()]);
-  if (name === 'ready-to-show' && process.env.NEXUS_USER_DATA_DIR) {
+  if (name === 'ready-to-show' && hooks.userDataDir) {
     // eslint-disable-next-line no-console -- E2E reads this line (startup timings, #5665)
     console.log(`[nexus-startup] ${startupMarks.map(([n, ms]) => `${n}=${ms}ms`).join(' ')}`);
   }
@@ -40,20 +43,20 @@ let mainWindow: BrowserWindow | null = null;
 let rendererServer: RendererServer | null = null;
 
 // E2E tests run the unpackaged app against the built renderer, with an isolated profile.
-const isDev = !app.isPackaged && process.env.NEXUS_USE_BUILT_RENDERER !== '1';
+const isDev = !app.isPackaged && !hooks.builtRenderer;
 const DEV_ORIGIN = 'http://localhost:5173';
 
 /** The origin of the app's own page: the only one that may load and make IPC calls (#7504). */
 const appOrigin = () => (isDev ? DEV_ORIGIN : (rendererServer?.origin ?? null));
 
-if (process.env.NEXUS_USER_DATA_DIR) {
-  app.setPath('userData', process.env.NEXUS_USER_DATA_DIR);
+if (hooks.userDataDir) {
+  app.setPath('userData', hooks.userDataDir);
 }
 
 // A test profile is an E2E run, which may happen while Shay uses the PC (or games, fullscreen).
 // Its window opens without taking focus and stays off the taskbar (#4616). Chromium would
 // throttle a window that sits behind another app, which stalls the tests, so that is off too.
-const isTestProfile = !!process.env.NEXUS_USER_DATA_DIR;
+const isTestProfile = !!hooks.userDataDir;
 if (isTestProfile) {
   app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
   app.commandLine.appendSwitch('disable-renderer-backgrounding');

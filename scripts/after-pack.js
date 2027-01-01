@@ -6,27 +6,31 @@
 //    signature seal is broken won't open on Apple Silicon.
 const { execFileSync } = require('child_process');
 const path = require('path');
+const { isTestBuild } = require('./build-kind');
 
 /**
  * Off: running the app as plain Node (ELECTRON_RUN_AS_NODE) and NODE_OPTIONS, so a local
  * process can't use the installed, trusted binary as a Node interpreter or inject code into it.
- * The `--inspect` switches stay on: Playwright attaches to the main process through them, and
- * the packaged-app E2E in CI needs that (a test profile is still required to reach the
- * test hooks). Asar integrity: electron-builder writes the app.asar hash into the .exe
+ * The `--inspect` switches are on in a test build only (#7478): Playwright attaches to the main
+ * process through them. Asar integrity: electron-builder writes the app.asar hash into the .exe
  * resources / Info.plist before this hook, and Electron refuses a changed app.asar.
  */
 const FUSES = {
   runAsNode: false,
   enableNodeOptionsEnvironmentVariable: false,
   enableCookieEncryption: true,
-  enableNodeCliInspectArguments: true,
   enableEmbeddedAsarIntegrityValidation: true,
   onlyLoadAppFromAsar: true,
   grantFileProtocolExtraPrivileges: false,
 };
 
 exports.default = async function afterPack(context) {
-  const fuseConfig = await context.packager.generateFuseConfig(FUSES);
+  const testBuild = isTestBuild(path.join(context.packager.projectDir, 'dist/main/index.js'));
+  console.log(`  • ${testBuild ? 'test build: never publish it' : 'release build'}`);
+  const fuseConfig = await context.packager.generateFuseConfig({
+    ...FUSES,
+    enableNodeCliInspectArguments: testBuild,
+  });
   await context.packager.addElectronFuses(context, fuseConfig);
 
   if (context.electronPlatformName !== 'darwin') return;
