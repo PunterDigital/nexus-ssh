@@ -84,7 +84,18 @@ test('two vaults with the same file name in different folders keep their own har
   );
   // New vaults go to the folder set in the open vault's settings: point it at another folder
   // and create a second "Work" there with a different key.
-  await page.evaluate((dir) => window.nexus.settings.set('defaultVaultPath', dir), otherFolder);
+  // Main takes only a folder from its own dialog (#7465), so answer that one.
+  const setFolder = () =>
+    page.evaluate(
+      (dir) => window.nexus.settings.set('defaultVaultPath', dir).then(() => 'saved', (err: Error) => err.message),
+      otherFolder,
+    );
+  expect(await setFolder()).toContain('folder dialog');
+  await app!.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, otherFolder);
+  expect(await page.evaluate(() => window.nexus.fs.pickDirectory())).toBe(otherFolder);
+  expect(await setFolder()).toBe('saved');
   const second = await page.evaluate(
     ([prfOutput, cred]) => window.nexus.hardwareKey.createPasswordless({ name: 'Work', prfOutput, ...cred }),
     [PRF_B, credential('cred-b')] as const,

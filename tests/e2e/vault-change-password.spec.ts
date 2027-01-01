@@ -55,5 +55,14 @@ test('change password rekeys the vault: the new password opens it after a restar
   await page2.getByPlaceholder('Master password').fill(NEW);
   await page2.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(page2.getByText('No connections yet')).toBeVisible({ timeout: 30_000 });
+
+  // The failed unlock is reported once, and the vault's list has the times and kinds (#7484).
+  await expect(page2.getByText(/^1 failed unlock since your last visit/)).toBeVisible();
+  expect(await page2.evaluate(() => window.nexus.securityEvents.failedUnlocks())).toBe(0);
+  await page2.getByTitle('Settings').click();
+  const events = page2.getByRole('list', { name: 'Security events' });
+  await expect(events.getByRole('listitem').first()).toContainText('Failed unlock');
+  await expect(events).toContainText('Unlocked with the master password');
+  await expect(events).toContainText('Master password changed');
   await app2.close();
 });

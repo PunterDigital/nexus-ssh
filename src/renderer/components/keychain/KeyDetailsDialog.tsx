@@ -53,8 +53,11 @@ function KeyDetails({ keyId, onClose }: { keyId: string; onClose: () => void }):
     async (text: string, label: string, secret = false) => {
       try {
         // Secrets go through main, which clears the clipboard after the "Clipboard clear timeout".
-        if (secret) await window.nexus.clipboard.copySecure(text);
-        else await navigator.clipboard.writeText(text);
+        if (secret && !(await window.nexus.clipboard.copySecure(text))) {
+          addNotification('warning', `${label} copied. Clipboard history may keep a copy: remove it there too.`);
+          return;
+        }
+        if (!secret) await navigator.clipboard.writeText(text);
         addNotification('success', `${label} copied to clipboard`);
       } catch {
         addNotification('error', `Failed to copy ${label.toLowerCase()}`);

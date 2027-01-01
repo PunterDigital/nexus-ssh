@@ -12,6 +12,7 @@ import { resolveVaultDir } from './fs-handlers';
 import { masterPasswordProblem } from '../../shared/password-strength';
 import { lockByUser } from '../security/lock-by-user';
 import { sessionGuard } from '../security/session-guard';
+import { failedUnlocks, recordFailedUnlock, recordSecurityEvent } from '../security/events';
 import { testHooks } from '../test-hooks';
 import { getStoreDir as hardwareKeyStoreDir } from '../hardware-key/index';
 import { recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
@@ -39,6 +40,9 @@ function ok<T>(data: T) {
 function fail(error: string) {
   return { success: false as const, error };
 }
+
+/** VaultEngine.unlock's answer when the key doesn't open the file. */
+const isWrongPassword = (err: unknown) => err instanceof Error && err.message === 'Wrong password';
 
 /** Return the configured vault directory, creating it if necessary. */
 async function getDefaultVaultDir(): Promise<string> {
@@ -123,8 +127,8 @@ export function registerVaultHandlers(): void {
   ipcMain.handle(
     IPC.VAULT_UNLOCK,
     async (_event, password: string, vaultPath?: string) => {
+      let target = vaultPath;
       try {
-        let target = vaultPath;
         if (!target) {
           // Fall back to the first .db in the default dir
           const dir = await getDefaultVaultDir();
@@ -136,8 +140,10 @@ export function registerVaultHandlers(): void {
           target = path.join(dir, dbFiles[0]);
         }
         await vaultEngine.unlock(target, password);
+        await recordSecurityEvent('unlocked_password');
         return ok(target);
       } catch (err: unknown) {
+        if (target && isWrongPassword(err)) await recordFailedUnlock(target);
         return fail(err instanceof Error ? err.message : String(err));
       }
     },
@@ -215,7 +221,12 @@ export function registerVaultHandlers(): void {
         vaultEngine.lock();
 
         // Re-open with old password to verify correctness
-        await vaultEngine.unlock(currentPath, oldPassword, null, lockMark);
+        try {
+          await vaultEngine.unlock(currentPath, oldPassword, null, lockMark);
+        } catch (err: unknown) {
+          if (isWrongPassword(err)) await recordFailedUnlock(currentPath);
+          throw err;
+        }
 
         // Read the full database content
         const dbKey = vaultEngine.getDbKey();
@@ -257,6 +268,7 @@ export function registerVaultHandlers(): void {
         } finally {
           zeroBuffer(newKey);
         }
+        await recordSecurityEvent('password_changed');
 
         return ok(null);
       } catch (err: unknown) {
@@ -271,6 +283,7 @@ export function registerVaultHandlers(): void {
     try {
       const renamed = await renameVault(vaultPath, newName, await vaultFileContext());
       pinStore.rename(vaultPath, renamed);
+      await failedUnlocks.rename(vaultPath, renamed).catch(() => {});
       sessionGuard.vaultRenamed(vaultPath, renamed);
       return ok(renamed);
     } catch (err: unknown) {
@@ -282,6 +295,7 @@ export function registerVaultHandlers(): void {
     try {
       await deleteVault(vaultPath, await vaultFileContext());
       pinStore.clear(vaultPath);
+      await failedUnlocks.remove(vaultPath).catch(() => {});
       sessionGuard.vaultDeleted(vaultPath);
       return ok(null);
     } catch (err: unknown) {

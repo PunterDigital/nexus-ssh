@@ -207,6 +207,10 @@ test('copying the private key uses the auto-clearing clipboard (#2663)', async (
     clipboard.writeText = (text: string) => {
       g.__fakeClipboard = text;
     };
+    clipboard.write = async ([item]) => {
+      const text: unknown = await item.getType('text/plain');
+      g.__fakeClipboard = text instanceof Blob ? await text.text() : String(text);
+    };
     clipboard.readText = () => g.__fakeClipboard;
   });
   const mainClipboard = () =>

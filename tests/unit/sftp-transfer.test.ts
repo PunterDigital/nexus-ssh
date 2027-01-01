@@ -30,7 +30,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const transfer = (id: string) => sftpManager.getTransfers().find((t) => t.id === id)!;
 /** Queue a download into `dir` and return its transfer id (fails on a name clash). */
 async function download(remote: string, dir: string, onExists?: 'overwrite' | 'keep-both') {
-  const result = await sftpManager.download(conn, remote, dir, onExists);
+  const result = await sftpManager.download(conn, remote, dir, onExists, async () => true);
   if (result.status !== 'queued') throw new Error(`not queued: ${JSON.stringify(result)}`);
   return result.transferId;
 }
@@ -294,6 +294,21 @@ describe('SFTP download names and existing files (#5610)', () => {
     await waitFor(() => transfer(over).status === 'completed');
     expect(sha(existing)).toBe(sha(path.join(remoteDir, 'remote.bin')));
     expect(readdirSync(dir).sort()).toEqual(['remote (1).bin', 'remote.bin']);
+  });
+
+  it('replaces nothing without a yes from main, whatever the window says (#7465)', async () => {
+    const dir = freshDir();
+    const existing = path.join(dir, 'remote.bin');
+    writeFileSync(existing, 'mine');
+    const asked = vi.fn(async () => false);
+    expect(await sftpManager.download(conn, '/remote.bin', dir, 'overwrite', asked)).toEqual({ status: 'skipped' });
+    expect(asked).toHaveBeenCalledExactlyOnceWith(existing);
+    // Without anyone to ask, the answer is no.
+    expect(await sftpManager.download(conn, '/remote.bin', dir, 'overwrite')).toEqual({ status: 'skipped' });
+    const refuse = () => Promise.reject(new Error('never replaced'));
+    await expect(sftpManager.download(conn, '/remote.bin', dir, 'overwrite', refuse)).rejects.toThrow('never replaced');
+    expect(readFileSync(existing, 'utf8')).toBe('mine');
+    expect(readdirSync(dir)).toEqual(['remote.bin']);
   });
 
   it('an overwrite cancelled mid-way leaves the original file as it was', async () => {

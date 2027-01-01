@@ -36,6 +36,8 @@ export class PinUnlockError extends Error {
   constructor(
     message: string,
     readonly attemptsLeft: number,
+    /** False when no PIN was checked. */
+    readonly wrongPin = true,
   ) {
     super(message);
     this.name = 'PinUnlockError';
@@ -59,7 +61,7 @@ interface Entry {
 }
 
 function notSetUp(): PinUnlockError {
-  return new PinUnlockError('PIN unlock is not set up for this vault.', 0);
+  return new PinUnlockError('PIN unlock is not set up for this vault.', 0, false);
 }
 
 function vaultKey(vaultPath: string): string {

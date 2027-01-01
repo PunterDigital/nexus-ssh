@@ -321,13 +321,14 @@ class SFTPManager {
    * Queue a download of `remotePath` into the folder `localDir`. Main builds the local name
    * from the remote path (a hostile server picks those names, #5610): it must be one plain
    * file name and land directly in `localDir`. If that name is taken, nothing is queued
-   * unless `onExists` says what to do.
+   * unless `onExists` says what to do. `mayReplace` has the last word on replacing a file (#7465).
    */
   async download(
     connectionId: string,
     remotePath: string,
     localDir: string,
     onExists?: DownloadConflictChoice,
+    mayReplace: (file: string) => Promise<boolean> = async () => false,
   ): Promise<SFTPDownloadResult> {
     const name = safeLocalName(remotePath);
     const dir = path.resolve(localDir);
@@ -336,11 +337,16 @@ class SFTPManager {
 
     let localPath = resolveInside(dir, name);
     const taken = (candidate: string) => fs.existsSync(path.join(dir, candidate));
+    // Only a file that was there when it was asked about: one that appears later is kept (below).
+    let overwrite = false;
     if (taken(name)) {
       if (!onExists) return { status: 'exists', name };
       if (onExists === 'keep-both') localPath = resolveInside(dir, keepBothName(name, taken));
+      if (onExists === 'overwrite') {
+        overwrite = await mayReplace(localPath);
+        if (!overwrite) return { status: 'skipped' };
+      }
     }
-    const overwrite = onExists === 'overwrite';
 
     // Get remote file size for progress tracking
     const sftp = await this.getSFTP(connectionId);

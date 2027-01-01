@@ -71,8 +71,20 @@ test('a changed clipboard timeout applies at once and again after an unlock', as
   await field.press('Enter');
   await applied;
 
-  await page.evaluate((s) => window.nexus.clipboard.copySecure(s), SECRET);
+  const keptPrivate = await page.evaluate((s) => window.nexus.clipboard.copySecure(s), SECRET);
   expect(await readClipboard()).toBe(SECRET);
+  // On the real clipboard, next to the text: the marks clipboard history looks for (#7453).
+  const marks = await app.evaluate(({ clipboard }) =>
+    [
+      'ExcludeClipboardContentFromMonitorProcessing',
+      'CanIncludeInClipboardHistory',
+      'CanUploadToCloudClipboard',
+      'org.nspasteboard.ConcealedType',
+    ].filter((name) => clipboard.has(`electron application/osclipboard;format="${name}"`)),
+  );
+  const expected = { win32: 3, darwin: 1 }[process.platform as string] ?? 0;
+  expect(marks).toHaveLength(expected);
+  expect(keptPrivate).toBe(expected > 0);
   await expect.poll(readClipboard, { timeout: 5_000 }).toBe('');
   await app.close();
 

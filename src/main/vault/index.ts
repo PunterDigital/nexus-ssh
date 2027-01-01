@@ -19,6 +19,8 @@ import { runMigrations } from './migrations';
 import { readContent, type VaultContent } from './content-digest';
 import { parseRecord, type SyncRecord, type VaultFileInfo } from '../sync/sync-record';
 import type { SyncHistoryEvent } from '../../shared/types';
+import type { SecurityEvent } from '../../shared/security-events';
+import { addEvents, readEvents } from './security-events';
 import {
   initSodium,
   generateSalt,
@@ -115,10 +117,11 @@ async function readSyncInfo(db: Database): Promise<VaultFileInfo> {
   };
 }
 
-/** What belongs to this device and not to the synced data: its sync settings and history. */
+/** What belongs to this device and not to the synced data: its sync settings, history and events. */
 export interface DeviceSyncState {
   settings: Record<string, unknown> | null;
   history: string | null;
+  securityEvents: SecurityEvent[];
 }
 
 function closeDatabase(db: Database): Promise<void> {
@@ -572,10 +575,11 @@ class VaultEngine {
     return {
       settings: (await dbGet<Record<string, unknown>>(db, `SELECT * FROM sync_state LIMIT 1`)) ?? null,
       history: await readMeta(db, SYNC_HISTORY_KEY),
+      securityEvents: await this.listSecurityEvents(),
     };
   }
 
-  async writeDeviceSyncState({ settings, history }: DeviceSyncState): Promise<void> {
+  async writeDeviceSyncState({ settings, history, securityEvents }: DeviceSyncState): Promise<void> {
     const db = this.getDb();
     if (settings) {
       const columns = Object.keys(settings);
@@ -587,6 +591,19 @@ class VaultEngine {
       );
     }
     await writeMeta(db, SYNC_HISTORY_KEY, history ?? '[]');
+    await dbRun(db, `DELETE FROM security_events`);
+    await this.addSecurityEvents(securityEvents);
+  }
+
+  /** Security events, oldest first (#7484). */
+  async listSecurityEvents(): Promise<SecurityEvent[]> {
+    const db = this.getDb();
+    return readEvents((sql) => dbAll(db, sql));
+  }
+
+  async addSecurityEvents(events: readonly SecurityEvent[]): Promise<void> {
+    const db = this.getDb();
+    await addEvents((sql, params) => dbRun(db, sql, params), events);
   }
 
   /**

@@ -155,9 +155,25 @@ export function createHostVerifier(hostname: string, port: number) {
     ask: (prompt) => {
       const { id, answer } = hostKeyPrompter.ask(prompt);
       promptId = id;
-      return answer.finally(() => {
-        promptId = null;
-      });
+      return answer
+        .finally(() => {
+          promptId = null;
+        })
+        .then(async (given) => {
+          const accepted = given !== 'reject';
+          const changed = prompt.status === 'changed';
+          if (accepted || changed) {
+            const { recordSecurityEvent } = await import('../security/events');
+            await recordSecurityEvent(
+              !changed
+                ? 'server_key_accepted'
+                : accepted
+                  ? 'server_key_change_accepted'
+                  : 'server_key_change_refused',
+            );
+          }
+          return given;
+        });
     },
   };
 
