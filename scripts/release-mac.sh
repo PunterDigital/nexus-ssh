@@ -50,7 +50,7 @@ case "${1:-}" in
 
     echo "== E2E on a packaged test build (never published, #7478)"
     pnpm build:test
-    pnpm exec electron-builder --mac --arm64 --dir --publish never -c.directories.output=dist-test
+    pnpm exec electron-builder --mac --arm64 --dir --publish never "-c.directories.output=dist-test"
     NEXUS_E2E_EXECUTABLE="$PWD/dist-test/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
 
     echo "== The release build (checked, never started: it would open the real profile)"

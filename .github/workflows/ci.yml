@@ -114,7 +114,7 @@ jobs:
         run: pnpm exec playwright test
       - name: Package the test build
         if: needs.changes.outputs.version_only != 'true'
-        run: pnpm exec electron-builder ${{ matrix.test_target }} --publish never -c.directories.output=dist-test
+        run: pnpm exec electron-builder ${{ matrix.test_target }} --publish never "-c.directories.output=dist-test"
       - name: End-to-end smoke test (packaged app)
         if: needs.changes.outputs.version_only != 'true'
         shell: bash

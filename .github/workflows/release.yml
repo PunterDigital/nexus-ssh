@@ -78,7 +78,7 @@ jobs:
       - run: pnpm build:test
       - name: Test the macOS app
         run: |
-          pnpm exec electron-builder --mac --arm64 --dir --publish never -c.directories.output=dist-test
+          pnpm exec electron-builder --mac --arm64 --dir --publish never "-c.directories.output=dist-test"
           NEXUS_E2E_EXECUTABLE="$PWD/dist-test/mac-arm64/Nexus.app/Contents/MacOS/Nexus" pnpm exec playwright test
       - run: pnpm build
       - run: pnpm exec electron-builder --mac --publish never

@@ -61,7 +61,7 @@ pnpm build:test    # the build for tests (also: package it into dist-test/)
 pnpm test:e2e      # build:test, then Playwright drives the real Electron app (tests/e2e)
 pnpm dev           # Vite :5173 + esbuild watch + Electron (opens devtools)
 pnpm exec electron-builder --win --publish never   # local installer into dist-release/ (after pnpm build)
-pnpm exec electron-builder --win --dir --publish never -c.directories.output=dist-test   # after build:test
+pnpm exec electron-builder --win --dir --publish never "-c.directories.output=dist-test"   # after build:test
 ```
 
 ## Architecture notes
