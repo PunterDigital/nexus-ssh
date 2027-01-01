@@ -19,7 +19,10 @@ import {
 const fake = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   known: [] as KnownHost[],
+  record: vi.fn(async (_kind: string) => {}),
 }));
+
+vi.mock('../../src/main/security/events', () => ({ recordSecurityEvent: fake.record }));
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -94,6 +97,7 @@ beforeEach(() => {
   prompts = [];
   dismissed = [];
   fake.known.length = 0;
+  fake.record.mockReset();
   answer = 'reject';
 });
 
@@ -190,6 +194,34 @@ describe('host-key verification over a real SSH handshake', () => {
     const saved = fingerprint(Buffer.from(fake.known[0].public_key, 'base64'));
     expect(prompts[0].saved).toEqual([{ keyType: 'ssh-ed25519', fingerprint: saved }]);
     expect(prompts[0].fingerprint).not.toBe(saved);
+  });
+
+  it('notes the decision, and a failure to note it changes nothing (#7484)', async () => {
+    const changed = () =>
+      fake.known.push({
+        id: 'kh-old',
+        hostname: server.host,
+        port: server.port,
+        key_type: 'ssh-ed25519',
+        public_key: publicKeyBlob().toString('base64'),
+        first_seen: '',
+        last_seen: '',
+        trusted: true,
+      });
+    await connect().result;
+    expect(fake.record).not.toHaveBeenCalled(); // a new server refused: nothing to note
+    fake.record.mockRejectedValue(new Error('the vault is not available'));
+    answer = 'accept';
+    expect(await connect().result).toBe('ready');
+    changed();
+    expect(await connect().result).toBe('ready');
+    answer = 'reject';
+    expect(await connect().result).toBeInstanceOf(Error);
+    expect(fake.record.mock.calls.flat()).toEqual([
+      'server_key_accepted',
+      'server_key_change_accepted',
+      'server_key_change_refused',
+    ]);
   });
 
   it('dismissing an open prompt closes it in the renderer and refuses the key', async () => {
