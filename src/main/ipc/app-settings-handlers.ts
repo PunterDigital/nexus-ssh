@@ -22,19 +22,24 @@ function getAppSettingsPath(): string {
   return path.join(app.getPath('userData'), 'app-settings.json');
 }
 
-/** Read app-settings.json (empty object if missing or malformed). */
-export async function readAppSettings(): Promise<Record<string, unknown>> {
+/** One save at a time: each reads the whole file and writes it back (#9209). */
+let saves: Promise<unknown> = Promise.resolve();
+
+/** Empty when the file is missing or malformed. Any other problem is an error, so a save can't wipe the rest. */
+async function load(): Promise<Record<string, unknown>> {
   try {
-    const file = getAppSettingsPath();
-    const raw = await fs.readFile(file, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // File doesn't exist or is malformed — return empty
+    const parsed: unknown = JSON.parse(await fs.readFile(getAppSettingsPath(), 'utf-8'));
+    if (parsed && typeof parsed === 'object') return parsed as Record<string, unknown>;
+  } catch (err) {
+    if (!(err instanceof SyntaxError) && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
   return {};
+}
+
+/** All app settings, after the saves that were asked for before (empty object if they can't be read). */
+export async function readAppSettings(): Promise<Record<string, unknown>> {
+  await saves;
+  return load().catch(() => ({}));
 }
 
 type AppSettingListener = (key: string, value: unknown) => void;
@@ -45,10 +50,18 @@ export function onAppSettingChanged(listener: AppSettingListener): void {
   listeners.push(listener);
 }
 
-async function writeAll(data: Record<string, unknown>): Promise<void> {
-  const file = getAppSettingsPath();
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, JSON.stringify(data, null, 2), 'utf-8');
+/** Through a temp file, so an app that ends half way leaves the old settings whole. */
+function save(key: string, value: unknown): Promise<void> {
+  const work = saves.then(async () => {
+    const all = await load();
+    all[key] = value;
+    const file = getAppSettingsPath();
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(all, null, 2), 'utf-8');
+    await fs.rename(`${file}.tmp`, file);
+  });
+  saves = work.catch(() => {});
+  return work;
 }
 
 export function registerAppSettingsHandlers(): void {
@@ -65,9 +78,7 @@ export function registerAppSettingsHandlers(): void {
     IPC.APP_SETTINGS_SET,
     async (_event, key: string, value: unknown) => {
       try {
-        const all = await readAppSettings();
-        all[key] = value;
-        await writeAll(all);
+        await save(key, value);
         for (const listener of listeners) listener(key, value);
         return ok(null);
       } catch (err: unknown) {
