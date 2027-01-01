@@ -6,6 +6,7 @@ import { Client } from 'ssh2';
 import type { SFTPWrapper } from 'ssh2';
 import type { SyncBackend, BackendConfig, FileMetadata, SyncConnectOptions } from '../types';
 import { createHostVerifier, createPinnedHostVerifier } from '../../ssh/host-key';
+import { algorithms, explainHandshakeError } from '../../ssh/connect-config';
 import { withStallLimit } from '../time-limit';
 import { joinRemote, locateRemote, normaliseRemoteDir, remoteDirChain } from './remote-dir';
 
@@ -96,13 +97,14 @@ export class SFTPSyncBackend implements SyncBackend {
         clearTimeout(timeout);
         prompted?.dismiss();
         this.connected = false;
-        reject(hostKeyError() ?? new Error(`SFTP connection error: ${err.message}`));
+        reject(hostKeyError() ?? new Error(`SFTP connection error: ${explainHandshakeError(err, { sync: true }).message}`));
       });
 
       const connectOpts: Record<string, unknown> = {
         host,
         port,
         username: config.username ?? 'root',
+        algorithms: algorithms(),
         readyTimeout: timeoutMs,
         hostVerifier: (prompted ?? pinned)!.hostVerifier,
       };

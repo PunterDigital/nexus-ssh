@@ -3,6 +3,7 @@ import { Modal } from '../common/Modal';
 import { FormField } from '../common/FormField';
 import { useVaultStore } from '../../stores/vault-store';
 import { useUIStore } from '../../stores/ui-store';
+import { useSavedPassword } from '../../lib/use-saved-password';
 import type { Identity } from '../../../shared/types';
 
 // ============================================================
@@ -12,7 +13,6 @@ import type { Identity } from '../../../shared/types';
 interface IdentityFormData {
   name: string;
   username: string;
-  password: string;
   keyId: string;
 }
 
@@ -39,9 +39,10 @@ export const IdentityForm: React.FC<IdentityFormProps> = ({
   const [form, setForm] = useState<IdentityFormData>({
     name: identity?.name ?? '',
     username: identity?.username ?? '',
-    password: identity?.password ?? '',
     keyId: identity?.key_id ?? '',
   });
+
+  const password = useSavedPassword('identity', identity?.id, identity?.has_password ?? false);
 
   const [errors, setErrors] = useState<Errors>({});
   const [showPassword, setShowPassword] = useState(false);
@@ -59,6 +60,15 @@ export const IdentityForm: React.FC<IdentityFormProps> = ({
     return Object.keys(e).length === 0;
   };
 
+  const togglePassword = async () => {
+    try {
+      if (!showPassword) await password.show();
+      setShowPassword(!showPassword);
+    } catch (err) {
+      addNotification('error', (err as Error).message);
+    }
+  };
+
   const handleSave = async () => {
     if (!validate()) return;
     setSaving(true);
@@ -67,7 +77,7 @@ export const IdentityForm: React.FC<IdentityFormProps> = ({
         vault_id: identity?.vault_id ?? selectedVaultId ?? '',
         name: form.name.trim(),
         username: form.username.trim() || null,
-        password: form.password || null,
+        password: password.change,
         key_id: form.keyId || null,
       };
 
@@ -131,14 +141,14 @@ export const IdentityForm: React.FC<IdentityFormProps> = ({
             <input
               className="input pr-16"
               type={showPassword ? 'text' : 'password'}
-              value={form.password}
-              onChange={(e) => set('password', e.target.value)}
-              placeholder="Enter password"
+              value={password.value}
+              onChange={(e) => password.setValue(e.target.value)}
+              placeholder={password.placeholder}
             />
             <button
               type="button"
               className="absolute right-1 top-1/2 -translate-y-1/2 btn btn-ghost text-[10px] py-0.5 px-1.5"
-              onClick={() => setShowPassword(!showPassword)}
+              onClick={() => void togglePassword()}
             >
               {showPassword ? 'Hide' : 'Show'}
             </button>

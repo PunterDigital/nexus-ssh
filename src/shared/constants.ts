@@ -103,6 +103,9 @@ export const IPC = {
   IDENTITIES_UPDATE: 'identities:update',
   IDENTITIES_DELETE: 'identities:delete',
 
+  // One saved password of a host or identity, when the user selects Show (#7488)
+  SAVED_PASSWORD: 'saved-password:get',
+
   // Tags
   TAGS_LIST: 'tags:list',
   TAGS_CREATE: 'tags:create',

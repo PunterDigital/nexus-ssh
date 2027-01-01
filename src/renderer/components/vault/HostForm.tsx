@@ -2,13 +2,15 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Circle, CircleAlert, CircleCheck, PlugZap, Trash2 } from 'lucide-react';
 import { ColourPicker } from '../common/ColourPicker';
 import { Icon } from '../common/Icon';
-import { Button, Dialog, Field, Input, PasswordInput, Select, Textarea, cx } from '../ui';
+import { Button, Checkbox, Dialog, Field, Input, PasswordInput, Select, Textarea, cx } from '../ui';
 import type { SelectOption } from '../ui';
 import { useVaultStore } from '../../stores/vault-store';
 import { useUIStore } from '../../stores/ui-store';
 import { useTerminalStore } from '../../stores/terminal-store';
 import { addressText, wentToHost } from '../../lib/host-address';
-import type { Host, OSType, Tag } from '../../../shared/types';
+import { loginMethod } from '../../../shared/login-method';
+import { useSavedPassword } from '../../lib/use-saved-password';
+import type { AuthMethod, Host, HostInput, OSType, Tag } from '../../../shared/types';
 
 // ============================================================
 // HostForm — create / edit a host (design system: #2366)
@@ -18,14 +20,11 @@ import type { Host, OSType, Tag } from '../../../shared/types';
 // footer (Test Connection, Cancel, Create Host / Save Changes) stays visible at 900 x 600.
 // ============================================================
 
-type AuthMethod = 'password' | 'identity' | 'key';
-
 interface HostFormData {
   label: string;
   hostname: string;
   port: string;
   username: string;
-  password: string;
   authMethod: AuthMethod;
   identityId: string;
   keyId: string;
@@ -35,6 +34,7 @@ interface HostFormData {
   osType: OSType | '';
   keepaliveInterval: string;
   compression: boolean;
+  allowOldAlgorithms: boolean;
   notes: string;
 }
 
@@ -95,23 +95,12 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
   const formRef = useRef<HTMLFormElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
 
-  const initialAuth: AuthMethod = host
-    ? host.key_id
-      ? 'key'
-      : host.identity_id
-        ? 'identity'
-        : host.password
-          ? 'password'
-          : 'key'
-    : 'password';
-
   const [form, setForm] = useState<HostFormData>({
     label: host?.label ?? '',
     hostname: host?.hostname ?? '',
     port: host?.port != null ? String(host.port) : '',
     username: host?.username ?? '',
-    password: host?.password ?? '',
-    authMethod: initialAuth,
+    authMethod: host ? loginMethod(host) : 'password',
     identityId: host?.identity_id ?? '',
     keyId: host?.key_id ?? '',
     groupId: host?.group_id ?? '',
@@ -120,8 +109,11 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
     osType: host?.os_type ?? '',
     keepaliveInterval: host?.keepalive_interval != null ? String(host.keepalive_interval) : '60',
     compression: host?.compression ?? false,
+    allowOldAlgorithms: host?.allow_old_algorithms ?? false,
     notes: host?.notes ?? '',
   });
+
+  const password = useSavedPassword('host', host?.id, host?.has_password ?? false);
 
   const [errors, setErrors] = useState<Errors>({});
   // Bumped on each failed submit: focuses the first invalid field once it has rendered.
@@ -202,27 +194,25 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
 
   const portValue = () => (form.port.trim() ? Number(form.port.trim()) : (inheritedPort ?? 22));
 
+  /** Where it connects to and how: only the login that is picked, the others are empty. */
+  const loginPayload = () => ({
+    group_id: form.groupId || null,
+    hostname: form.hostname.trim(),
+    port: portValue(),
+    username: form.username.trim() || null,
+    password: form.authMethod === 'password' ? password.change : null,
+    auth_method: form.authMethod,
+    identity_id: form.authMethod === 'identity' ? form.identityId || null : null,
+    key_id: form.authMethod === 'key' ? form.keyId || null : null,
+    allow_old_algorithms: form.allowOldAlgorithms,
+  });
+
   const handleTestConnection = async () => {
     if (!validate()) return;
     setTesting(true);
     setTestResult(null);
     try {
-      // Resolve the key (if any) that should be used for this test
-      let keyId: string | undefined;
-      if (form.authMethod === 'key') {
-        keyId = form.keyId || undefined;
-      } else if (form.authMethod === 'identity') {
-        const identityId = form.identityId || inheritedIdentityId || undefined;
-        keyId = identities.find((i) => i.id === identityId)?.key_id ?? undefined;
-      }
-
-      await window.nexus.ssh.testConnect({
-        hostname: form.hostname.trim(),
-        port: portValue(),
-        username: form.username.trim() || inheritedUsername || 'root',
-        password: form.authMethod === 'password' ? form.password : undefined,
-        keyId,
-      });
+      await window.nexus.ssh.testConnect({ ...loginPayload(), hostId: host?.id });
       setTestResult({ ok: true, message: 'Connection successful' });
     } catch (err) {
       setTestResult({ ok: false, message: `Connection failed: ${(err as Error).message}` });
@@ -253,33 +243,21 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
     setSaving(true);
     setSaveError(null);
     try {
-      const payload = {
+      const payload: HostInput = {
+        ...loginPayload(),
         vault_id: vaultId,
-        group_id: form.groupId || null,
         label: form.label.trim(),
-        hostname: form.hostname.trim(),
-        port: portValue(),
-        username: form.username.trim() || null,
-        password: form.authMethod === 'password' ? form.password || null : null,
-        identity_id: form.authMethod === 'identity' ? form.identityId || null : null,
-        key_id: form.authMethod === 'key' ? form.keyId || null : null,
         keepalive_interval: Number(form.keepaliveInterval) || 60,
         compression: form.compression,
         os_type: form.osType || null,
         notes: form.notes || null,
         colour: form.colour,
       };
-      let hostId: string;
-      if (host) {
-        await updateHost(host.id, payload);
-        hostId = host.id;
-      } else {
-        hostId = (await addHost({ ...payload, last_connected: null })).id;
-      }
+      const saved = host ? await updateHost(host.id, payload) : await addHost(payload);
       if (host || form.tagIds.length > 0) {
-        await window.nexus.tags.setHostTags(hostId, form.tagIds);
+        await window.nexus.tags.setHostTags(saved.id, form.tagIds);
       }
-      if (host) sayWhenSessionIsElsewhere({ ...host, ...payload });
+      if (host) sayWhenSessionIsElsewhere(saved);
       onClose();
     } catch (err) {
       setSaveError((err as Error).message);
@@ -466,11 +444,12 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
           </Field>
 
           {form.authMethod === 'password' && (
-            <Field label="Password" hint="Stored encrypted in this vault.">
+            <Field label="Password" hint={password.hint}>
               <PasswordInput
-                value={form.password}
-                onChange={(e) => set('password', e.target.value)}
-                placeholder="Enter password"
+                value={password.value}
+                onChange={(e) => password.setValue(e.target.value)}
+                onShow={() => password.show().catch((err: Error) => addNotification('error', err.message))}
+                placeholder={password.placeholder}
               />
             </Field>
           )}
@@ -595,6 +574,12 @@ function HostFormDialog({ onClose, onDelete, host, hostTagIds }: HostFormProps):
             />
             Enable compression
           </label>
+          <Checkbox
+            label="Allow old security methods"
+            description="SHA-1, for an old server or network device that knows nothing newer. Only turn it on when the connection fails without it."
+            checked={form.allowOldAlgorithms}
+            onChange={(e) => set('allowOldAlgorithms', e.target.checked)}
+          />
         </Disclosure>
       </form>
     </Dialog>

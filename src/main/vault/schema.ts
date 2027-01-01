@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS hosts (
   password           TEXT,
   identity_id        TEXT REFERENCES identities(id),
   key_id             TEXT REFERENCES ssh_keys(id),
+  auth_method        TEXT,
+  allow_old_algorithms INTEGER,
   keepalive_interval INTEGER NOT NULL DEFAULT 60,
   compression        INTEGER NOT NULL DEFAULT 0,
   os_type            TEXT,

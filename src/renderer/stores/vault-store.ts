@@ -3,7 +3,9 @@ import type {
   Vault,
   Group,
   Host,
+  HostInput,
   Identity,
+  IdentityInput,
   Tag,
   Snippet,
   SSHKey,
@@ -59,8 +61,8 @@ export interface VaultActions {
   loadAll: () => Promise<void>;
 
   // Hosts
-  addHost: (host: Omit<Host, 'id' | 'created_at' | 'updated_at' | 'sort_order'>) => Promise<Host>;
-  updateHost: (id: string, updates: Partial<Host>) => Promise<void>;
+  addHost: (host: HostInput) => Promise<Host>;
+  updateHost: (id: string, updates: Partial<HostInput>) => Promise<Host>;
   deleteHost: (id: string) => Promise<void>;
 
   // Groups
@@ -69,8 +71,8 @@ export interface VaultActions {
   deleteGroup: (id: string) => Promise<void>;
 
   // Identities
-  addIdentity: (identity: Omit<Identity, 'id' | 'created_at' | 'updated_at'>) => Promise<Identity>;
-  updateIdentity: (id: string, updates: Partial<Identity>) => Promise<void>;
+  addIdentity: (identity: IdentityInput) => Promise<Identity>;
+  updateIdentity: (id: string, updates: Partial<IdentityInput>) => Promise<void>;
   deleteIdentity: (id: string) => Promise<void>;
 
   // Tags
@@ -297,10 +299,9 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
 
   updateHost: async (id, updates) => {
     try {
-      await window.nexus.hosts.update(id, updates);
-      set((state) => ({
-        hosts: state.hosts.map((h) => (h.id === id ? { ...h, ...updates } : h)),
-      }));
+      const saved = await window.nexus.hosts.update(id, updates);
+      set((state) => ({ hosts: state.hosts.map((h) => (h.id === id ? saved : h)) }));
+      return saved;
     } catch (err) {
       set({ error: (err as Error).message });
       throw err;
@@ -373,10 +374,8 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
 
   updateIdentity: async (id, updates) => {
     try {
-      await window.nexus.identities.update(id, updates);
-      set((state) => ({
-        identities: state.identities.map((i) => (i.id === id ? { ...i, ...updates } : i)),
-      }));
+      const saved = await window.nexus.identities.update(id, updates);
+      set((state) => ({ identities: state.identities.map((i) => (i.id === id ? saved : i)) }));
     } catch (err) {
       set({ error: (err as Error).message });
       throw err;

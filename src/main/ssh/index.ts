@@ -9,7 +9,7 @@ import type { BrowserWindow} from 'electron';
 import { IPC, DEFAULT_KEEPALIVE_INTERVAL } from '../../shared/constants';
 import type { ResolvedCredentials, SSHSession } from '../../shared/types';
 import { createHostVerifier } from './host-key';
-import { keyboardInteractiveAnswers } from './keyboard-interactive';
+import { answerPrompts, explainHandshakeError, loginConfig } from './connect-config';
 import { StringDecoder } from 'string_decoder';
 import { classifyClose, closeMarker, RECONNECTED_MARKER } from './session-close';
 import { Scrollback } from './scrollback';
@@ -204,7 +204,7 @@ class SSHManager {
         hostKey.dismiss();
         const err = hostKey.rejected
           ? new Error(`Host key for ${credentials.hostname}:${credentials.port} was not trusted`)
-          : rawErr;
+          : explainHandshakeError(rawErr, { allowOld: credentials.allowOldAlgorithms });
         state.lastError = err.message;
         this.finish(state);
         reject(err);
@@ -225,9 +225,7 @@ class SSHManager {
 
       // ---- Build ConnectConfig ----------------------------------------------
       const connectConfig: ConnectConfig = {
-        host: credentials.hostname,
-        port: credentials.port,
-        username: credentials.username,
+        ...loginConfig(credentials),
         // The handshake includes the host-key prompt, so leave time to read the fingerprint.
         readyTimeout: HANDSHAKE_TIMEOUT_MS,
         keepaliveInterval: (DEFAULT_KEEPALIVE_INTERVAL) * 1_000,
@@ -236,28 +234,7 @@ class SSHManager {
         hostVerifier: hostKey.hostVerifier,
       };
 
-      // --- Auth: privateKey --------------------------------------------------
-      if (credentials.privateKey) {
-        connectConfig.privateKey = credentials.privateKey;
-        if (credentials.passphrase) {
-          connectConfig.passphrase = credentials.passphrase;
-        }
-      }
-
-      // --- Auth: password ----------------------------------------------------
-      if (credentials.password) {
-        connectConfig.password = credentials.password;
-      }
-
-      // --- Auth: keyboard-interactive ----------------------------------------
-      // ssh2 will attempt configured auth methods automatically.
-      // We wire up keyboard-interactive to relay prompts to the renderer.
-      connectConfig.tryKeyboard = true;
-      client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) => {
-        // The password only answers a single hidden password prompt (#5612); anything else
-        // gets empty answers, so ssh2 moves on to the next method instead of hanging.
-        finish(keyboardInteractiveAnswers(prompts, credentials.password));
-      });
+      answerPrompts(client, credentials.password);
 
       // ---- Connect ----------------------------------------------------------
       try {

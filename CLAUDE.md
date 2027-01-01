@@ -338,6 +338,19 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   (`clearCopiedSecretNow`; the first quit waits for it). `NEXUS_DISABLE_IDLE_LOCK` works only
   with `NEXUS_USER_DATA_DIR` (`idleLockDisabled`). Keyboard-interactive answers only a single
   hidden "password" prompt (`ssh/keyboard-interactive.ts`); other prompts get empty answers.
+- One login per host (#7505): `hosts.auth_method` (password, identity or key) decides, through
+  `shared/login-method.ts` (the form and main) and `vault/credentials.ts` `resolveLogin` (saved hosts
+  and Test Connection). Only that login is sent; a group's default identity counts for "identity"
+  only. Empty on hosts saved before: then it goes by what the host has filled in.
+- Saved passwords stay in main (#7488): `Host` / `Identity` carry `has_password`, `StoredHost` /
+  `StoredIdentity` (main only) the password, and `forWindow` in `crud-handlers.ts` strips it from every
+  answer. `savedPassword(owner, id)` returns one, for the Show button (`lib/use-saved-password.ts`).
+  When saving, `password` left out keeps it and `null` removes it. SSH keys are the keychain's.
+- `ssh/connect-config.ts` sets up every SSH connection (#7500): ssh2's defaults without the SHA-1 host
+  key signatures and MACs, unless the host's `allow_old_algorithms` is on. Sync has no such switch.
+  `startTestServer({ oldAlgorithms })` is an old server.
+- New columns go in `schema.ts` **and** `vault/migrations.ts`, allow NULL, and NULL means "as before":
+  older versions open the same synced vault, and the sync digest leaves NULL columns out.
   Keys are generated and their public keys derived with ssh2 in-process
   (`generateKeyPairPem`, retries the #5417 short ed25519 key), so no passphrase goes on a
   command line; the PPK fallbacks call `puttygen` / `ssh-keygen` by absolute path
