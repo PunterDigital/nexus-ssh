@@ -8,6 +8,7 @@ import {
 import path from 'path';
 import { appMenuTemplate } from './app-menu';
 import { registerAllHandlers } from './ipc/index';
+import { noteOsKeyAtStart } from './hardware-key/os-key';
 import { initSodium, warmKdfWorker } from './kdf';
 import { vaultEngine } from './vault/index';
 import { sshManager } from './ssh/index';
@@ -184,6 +185,7 @@ function setupIPC(): void {
 // App lifecycle
 app.whenReady().then(async () => {
   markStartup('ready');
+  if (process.platform === 'win32') noteOsKeyAtStart(app.getPath('userData'));
   // libsodium (a 1.5 MB WASM compile) loads while the window does: every caller awaits
   // initSodium() itself before using it (#5665).
   const sodiumReady = initSodium();

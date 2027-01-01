@@ -51,6 +51,8 @@ export function LockScreen(): React.ReactElement {
   const [selectedVaultPath, setSelectedVaultPath] = useState<string>('');
   const [hwKeyAvailable, setHwKeyAvailable] = useState(false);
   const [hwKeyPasswordless, setHwKeyPasswordless] = useState(false);
+  /** There is hardware-key data for this vault, but it can't be read (#9028). */
+  const [hwKeyProblem, setHwKeyProblem] = useState<string | null>(null);
   // Vault picker actions (#2646)
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -130,24 +132,17 @@ export function LockScreen(): React.ReactElement {
     let cancelled = false;
     setHwKeyAvailable(false);
     setHwKeyPasswordless(false);
+    setHwKeyProblem(null);
     if (!selectedVaultPath) return;
-    (async () => {
-      try {
-        const has = await window.nexus.hardwareKey.has(selectedVaultPath);
+    window.nexus.hardwareKey
+      .status(selectedVaultPath)
+      .then((key) => {
         if (cancelled) return;
-        setHwKeyAvailable(has);
-        if (has) {
-          try {
-            const info = await window.nexus.hardwareKey.getInfo(selectedVaultPath);
-            if (!cancelled) setHwKeyPasswordless(!!info?.passwordless);
-          } catch {
-            // ignore — we already know a key is registered
-          }
-        }
-      } catch {
-        if (!cancelled) setHwKeyAvailable(false);
-      }
-    })();
+        setHwKeyAvailable(key.state === 'ready');
+        setHwKeyPasswordless(key.passwordless);
+        setHwKeyProblem(key.problem ?? null);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -408,7 +403,9 @@ export function LockScreen(): React.ReactElement {
       : method === 'pin' && pinEnabled
         ? 'Enter your PIN to unlock'
         : hwKeyPasswordless
-          ? 'Touch your hardware key to unlock'
+          ? hwKeyProblem
+            ? "This vault can't be opened"
+            : 'Touch your hardware key to unlock'
           : 'Enter password to unlock';
 
   const anotherMethod = pinEnabled && (
@@ -483,6 +480,13 @@ export function LockScreen(): React.ReactElement {
             onPinDisabled={handlePinDisabled}
             onUseAnotherMethod={() => setMethod('choose')}
           />
+        ) : hwKeyPasswordless && hwKeyProblem ? (
+          <div className="flex flex-col gap-3">
+            <UnlockError
+              message={`${hwKeyProblem} This vault has no master password, so there is no other way to open it here.`}
+            />
+            {anotherMethod}
+          </div>
         ) : hwKeyPasswordless ? (
           /* Hardware-key-only (passwordless) vault */
           <div className="flex flex-col gap-3">
@@ -542,6 +546,11 @@ export function LockScreen(): React.ReactElement {
               >
                 Use Hardware Key Instead
               </Button>
+            )}
+            {hwKeyProblem && (
+              <p className="text-body-sm text-fg-muted">
+                {hwKeyProblem} Unlock with your master password, then add the key again in Settings.
+              </p>
             )}
             {anotherMethod}
           </form>

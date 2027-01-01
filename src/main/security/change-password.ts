@@ -23,6 +23,8 @@ export interface ChangePasswordParts {
     findRecord(vaultPath: string): Promise<string | null>;
     getCredentialInfo(recordId: string): Promise<HardwareKeyCredentialInfo | null>;
     unwrapDbKey(recordId: string, prfOutput: Buffer): Promise<Buffer>;
+    /** Throws when a record can't be stored safely. */
+    requireStorage(): Promise<void>;
     setup(options: SetupHardwareKeyOptions): Promise<void>;
     removeForVault(vaultPath: string, recordId: string): Promise<void>;
   };
@@ -113,6 +115,7 @@ async function change(
       const fits = vault.getDbKey()?.equals(wrapped);
       zeroBuffer(wrapped);
       if (!fits) throw new Error(`That hardware key doesn't belong to this vault. ${PASSWORD_UNCHANGED}`);
+      await hardwareKey.requireStorage();
     }
 
     const salt = generateSalt();

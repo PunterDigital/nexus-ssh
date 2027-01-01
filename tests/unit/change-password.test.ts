@@ -45,6 +45,7 @@ let records: Map<string, Record>;
 let calls: string[];
 let syncs: Array<SyncResult | null | Error>;
 let setupFails: boolean;
+let storageFails: boolean;
 let parts: ChangePasswordParts;
 
 const run = (sql: string) =>
@@ -88,6 +89,7 @@ beforeEach(async () => {
   calls = [];
   syncs = [null, null];
   setupFails = false;
+  storageFails = false;
   parts = {
     vault: vaultEngine,
     hardwareKey: {
@@ -105,6 +107,9 @@ beforeEach(async () => {
         const record = records.get(id)!;
         if (!record.prf.equals(prf)) throw new Error('Hardware key did not produce the expected secret.');
         return Buffer.from(record.key);
+      },
+      requireStorage: async () => {
+        if (storageFails) throw new Error('no safe storage');
       },
       setup: async ({ vaultId, dbKey, prfOutput }) => {
         calls.push('record stored');
@@ -406,7 +411,15 @@ describe('changing the master password (#7449)', { timeout: 120_000 }, () => {
       expect(records.size).toBe(0);
     });
 
-    it('a record under a name other vaults share is never removed', async () => {
+    it('touched, but nothing can be stored safely now: nothing changes', async () => {
+      const before = filesIn(dir);
+      storageFails = true;
+      await expect(change(PRF.toString('base64'))).rejects.toThrow('no safe storage');
+      expect(filesIn(dir)).toEqual(before);
+      expect(records.size).toBe(1);
+    });
+
+    it('a record under a name other vaults share stays, and is off for this vault (#9105)', async () => {
       records.set('work', records.get(own())!);
       records.delete(own());
       await change();

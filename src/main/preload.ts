@@ -16,6 +16,7 @@ import type {
   SyncResult,
   UpdateStatus,
 } from '../shared/types';
+import type { HardwareKeyStatus } from '../shared/hardware-key';
 import type { SecurityEvent } from '../shared/security-events';
 
 /**
@@ -78,6 +79,7 @@ const nexusAPI = {
   // ── Hardware key (FIDO2/WebAuthn PRF) ─────────────────────
   hardwareKey: {
     has: (vaultPath: string) => call<boolean>('hwkey:has', vaultPath),
+    status: (vaultPath: string) => call<HardwareKeyStatus>('hwkey:status', vaultPath),
     getInfo: (vaultPath: string) =>
       call<{
         credentialId: string;

@@ -8,6 +8,8 @@ import path from 'node:path';
 const fake = vi.hoisted(() => ({
   userData: '',
   available: true,
+  /** Encrypting works, but what comes out can't be read again. */
+  broken: false,
   /** Key "generation" the fake OS encryptor uses; files from an older one ask for re-encryption. */
   generation: 2,
 }));
@@ -24,9 +26,11 @@ vi.mock('electron', () => {
       decryptString: removed,
       isAsyncEncryptionAvailable: async () => fake.available,
       encryptStringAsync: async (text: string) =>
-        Buffer.from(`v${fake.generation}:${Buffer.from(text).toString('base64')}`),
+        Buffer.from(`${fake.broken ? 'lost' : `v${fake.generation}`}:${Buffer.from(text).toString('base64')}`),
       decryptStringAsync: async (encrypted: Buffer) => {
         const [tag, body] = encrypted.toString().split(':');
+        // Encrypted with a key that Windows can no longer open (#9028)
+        if (tag === 'lost') throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.');
         return {
           result: Buffer.from(body, 'base64').toString(),
           shouldReEncrypt: tag !== `v${fake.generation}`,
@@ -37,7 +41,7 @@ vi.mock('electron', () => {
 });
 
 import { getStoreDir, hardwareKeyManager } from '../../src/main/hardware-key/index';
-import { waitForSavedOsKey } from '../../src/main/hardware-key/os-key';
+import { noteOsKeyAtStart, waitForSavedOsKey } from '../../src/main/hardware-key/os-key';
 import {
   folderHash,
   isPathRecordFor,
@@ -61,14 +65,18 @@ const setup = (vaultId = 'Vault') =>
   hardwareKeyManager.setup({ vaultId, dbKey: Buffer.from(dbKey), prfOutput: Buffer.from(prf), ...info });
 
 /** What Electron leaves in the profile on Windows once its key is saved (#8864). */
-const saveOsKey = () =>
-  writeFileSync(path.join(fake.userData, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: 'RFBBUEk=' } }));
+const saveOsKey = (key = 'RFBBUEk=') =>
+  writeFileSync(path.join(fake.userData, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: key } }));
+/** The app has been running long enough to know that the saved key is the one in use. */
+const longAgo = () => noteOsKeyAtStart(fake.userData, -Infinity);
 
 beforeEach(() => {
   fake.userData = mkdtempSync(path.join(tmpdir(), 'nexus-hwkey-'));
   fake.available = true;
   fake.generation = 2;
+  fake.broken = false;
   saveOsKey();
+  longAgo();
 });
 
 afterEach(() => {
@@ -154,6 +162,7 @@ describe('hardware-key store', () => {
     const state = path.join(fake.userData, 'Local State');
     let done = false;
     writeFileSync(state, '{"os_crypt":{"audit_enabled":true}}');
+    noteOsKeyAtStart(fake.userData);
     const waiting = waitForSavedOsKey(fake.userData, 'win32').then(() => (done = true));
     await new Promise((r) => setTimeout(r, 250));
     expect(done).toBe(false);
@@ -169,6 +178,61 @@ describe('hardware-key store', () => {
     rmSync(path.join(fake.userData, 'Local State'));
     await expect(waitForSavedOsKey(fake.userData, 'win32', 150)).rejects.toThrow('Nothing was changed');
     await expect(waitForSavedOsKey(fake.userData, 'darwin', 150)).resolves.toBeUndefined();
+  });
+
+  // #9028: Windows couldn't open the saved key, so Electron made another one and saves that later.
+  it('does not take the key that was on disk at the start for the one in use', async () => {
+    noteOsKeyAtStart(fake.userData);
+    await expect(waitForSavedOsKey(fake.userData, 'win32', 250)).rejects.toThrow('Nothing was changed');
+    let done = false;
+    const waiting = waitForSavedOsKey(fake.userData, 'win32').then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 250));
+    expect(done).toBe(false);
+    saveOsKey('another');
+    await waiting;
+    // The same key for longer than Electron needs to save a new one: it was never replaced.
+    longAgo();
+    await expect(waitForSavedOsKey(fake.userData, 'win32', 0)).resolves.toBeUndefined();
+  });
+
+  it('a file that could not be read at the start proves nothing', async () => {
+    writeFileSync(path.join(fake.userData, 'Local State'), '{"os_crypt":{"encr');
+    noteOsKeyAtStart(fake.userData);
+    saveOsKey();
+    await expect(waitForSavedOsKey(fake.userData, 'win32', 250)).rejects.toThrow('Nothing was changed');
+  });
+
+  it('keeps the record there is when a new one would not be readable', async () => {
+    await setup();
+    const file = path.join(getStoreDir(), 'Vault.hwkey');
+    const before = readFileSync(file);
+    fake.broken = true;
+    await expect(hardwareKeyManager.requireStorage()).rejects.toThrow("it wasn't stored");
+    await expect(setup()).rejects.toThrow("it wasn't stored");
+    expect(readFileSync(file)).toEqual(before);
+    expect(readdirSync(getStoreDir())).toEqual(['Vault.hwkey']);
+  });
+
+  it('says in plain words that a record can no longer be read, and keeps it', async () => {
+    const vault = path.join(fake.userData, 'Work.db');
+    const file = path.join(getStoreDir(), `${recordId(vault)}.hwkey`);
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'none', passwordless: false });
+    await setup(recordId(vault));
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'ready', passwordless: true });
+
+    writeFileSync(file, 'lost:x');
+    await expect(hardwareKeyManager.unwrapDbKey(recordId(vault), Buffer.from(prf))).rejects.toThrow(
+      "Nexus can't read this vault's hardware key data",
+    );
+    const problem = expect.stringContaining('Nothing was deleted');
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'unreadable', passwordless: true, problem });
+    writeFileSync(`${vault}.salt`, 'salt');
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'unreadable', passwordless: false, problem });
+    // A record of another vault without a password doesn't take this one's password field away.
+    await setup(recordId(vault));
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'ready', passwordless: false });
+    writeFileSync(file, 'lost:x');
+    expect(readFileSync(file, 'utf8')).toBe('lost:x');
   });
 
   it('clear removes the unlock data', async () => {

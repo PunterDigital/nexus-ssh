@@ -68,6 +68,15 @@ export function registerHardwareKeyHandlers(): void {
     }
   });
 
+  // ── HWKEY_STATUS ── also says so when there is a record that can't be read (#9028)
+  ipcMain.handle(IPC.HWKEY_STATUS, async (_event, vaultPath: string) => {
+    try {
+      return ok(await hardwareKeyManager.status(vaultPath));
+    } catch (err: unknown) {
+      return fail(err instanceof Error ? err.message : String(err));
+    }
+  });
+
   // ── HWKEY_GET_INFO ──────────────────────────────────────────
   // Returns credentialId/prfSalt/rpId so the renderer can perform the
   // WebAuthn assertion (credentialId in allowCredentials, salt as PRF input).

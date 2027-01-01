@@ -12,8 +12,11 @@ Design doc: `ssh-client-spec.md` (read the relevant section before changing a fe
   `hardware-key/index.ts` uses only the async `safeStorage` calls (#4377; the sync ones are
   deprecated in 45 and removed in 46). `decryptStringAsync` reads files the old `encryptString`
   wrote, and a `shouldReEncrypt` result rewrites the file (temp file + rename). On Windows a record is
-  stored only once Electron's key is in `Local State` (`os-key.ts`, #8864): on the very first start that takes
-  ~10 s, and a key that was never saved leaves a record nobody can read. So hardware-key specs on a new profile wait too. Electron prints
+  stored only once the key in use is known to be in `Local State` (`os-key.ts`, #8864, #9028): Electron makes a new
+  key at the first start, and also when Windows can't open the saved one (a password reset, a copied profile), and
+  saves it ~10 s later. A key that was never saved leaves a record nobody can read. So adding a key waits for a changed
+  key on disk or 15 s after the start, and hardware-key specs wait too. A new record is read back before it replaces
+  the old file. `hardwareKey.status` says `unreadable` for a record this PC can't read; nothing deletes it by itself. Electron prints
   `(electron) '…' is deprecated` on the main process stderr: `hardware-key.spec.ts` fails on it.
   The WebAuthn ceremony needs a real key, so that spec hands main a fixed PRF output through
   `window.nexus.hardwareKey.*`. `window.nexus.vault.isUnlocked` has no handler: use `vault.current()`.
