@@ -12,11 +12,20 @@ import {
 } from 'lucide-react';
 import { SyncBackendForm } from './SyncBackendForm';
 import { ConfirmConnectionDialog } from './ConfirmConnectionDialog';
-import { SyncHistoryLog, type SyncEvent } from './SyncHistoryLog';
+import { SyncQuestionDialog } from './SyncQuestionDialog';
+import { SyncHistoryLog } from './SyncHistoryLog';
 import { useVaultStore } from '../../stores/vault-store';
 import { useUIStore } from '../../stores/ui-store';
 import { useSyncStatus } from '../../hooks/use-ipc';
-import type { BackendConfig, SyncBackendType, SyncInterval, ConflictResolution } from '../../../shared/types';
+import type {
+  BackendConfig,
+  ConflictResolution,
+  SyncBackendType,
+  SyncHistoryEvent,
+  SyncInterval,
+  SyncQuestion,
+  SyncResult,
+} from '../../../shared/types';
 import { Icon } from '../common/Icon';
 import { Button, Card, Field, RadioGroup, Select, Switch } from '../ui';
 import type { RadioOption, SelectOption } from '../ui';
@@ -56,6 +65,23 @@ const CONFLICT_OPTIONS: RadioOption<ConflictResolution>[] = [
   { value: 'keep_local', label: 'Always keep local', description: 'Local changes take priority' },
   { value: 'keep_remote', label: 'Always keep remote', description: 'Remote changes take priority' },
 ];
+
+/** The toast for a push or pull that ended without a question. */
+function syncedMessage(
+  result: SyncResult,
+  direction: 'push' | 'pull'
+): ['success' | 'info', string] {
+  switch (result.outcome) {
+    case 'pushed':
+      return ['success', 'Sync push completed'];
+    case 'pulled':
+      return ['success', 'Sync pull completed'];
+    case 'kept':
+      return ['info', "Nothing was pulled: your setting keeps this vault's own changes."];
+    default:
+      return ['success', direction === 'push' ? 'Nothing new to push' : 'Nothing new to pull'];
+  }
+}
 
 /** A labelled on/off row: the label and description on the left, the switch on the right. */
 function SwitchRow({
@@ -123,7 +149,9 @@ export const SyncSettingsView: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
   // Which button started the running sync (for its spinner); null for a background sync.
   const [manualDirection, setManualDirection] = useState<'push' | 'pull' | null>(null);
-  const [syncHistory, setSyncHistory] = useState<SyncEvent[]>([]);
+  const [syncHistory, setSyncHistory] = useState<SyncHistoryEvent[]>([]);
+  // Asked before a push or pull replaces changes (#7510).
+  const [question, setQuestion] = useState<SyncQuestion | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Track whether initial load is complete so we don't auto-save on mount
@@ -134,12 +162,8 @@ export const SyncSettingsView: React.FC = () => {
 
   // Listen for sync status updates
   const handleSyncStatus = useCallback((status: unknown) => {
-    const data = status as { state?: string; event?: SyncEvent };
-    if (data.state === 'syncing') {
-      setSyncing(true);
-    } else if (data.state === 'idle' || data.state === 'synced') {
-      setSyncing(false);
-    }
+    const data = status as { state?: string; event?: SyncHistoryEvent };
+    if (data.state) setSyncing(data.state === 'syncing');
     if (data.event) {
       setSyncHistory((prev) => [data.event!, ...prev].slice(0, 20));
     }
@@ -160,7 +184,7 @@ export const SyncSettingsView: React.FC = () => {
             syncOnLock?: boolean;
             syncOnLaunch?: boolean;
             conflictResolution?: ConflictResolution;
-            history?: SyncEvent[];
+            history?: SyncHistoryEvent[];
           };
           const connection =
             parsed.backendConfig ?? (parsed.backendType ? { type: parsed.backendType } : null);
@@ -312,7 +336,10 @@ export const SyncSettingsView: React.FC = () => {
     }
   };
 
-  const handleSyncNow = async (direction: 'push' | 'pull') => {
+  const handleSyncNow = async (
+    direction: 'push' | 'pull',
+    answer?: { token: string; keep: 'local' | 'remote' }
+  ) => {
     setSyncing(true);
     setManualDirection(direction);
     try {
@@ -322,14 +349,9 @@ export const SyncSettingsView: React.FC = () => {
         saveTimerRef.current = null;
         await saveConfig();
       }
-      if (direction === 'push') {
-        await window.nexus.sync.push();
-      } else {
-        await window.nexus.sync.pull();
-        // The pulled vault replaced the open one: show its hosts, keys and snippets.
-        await useVaultStore.getState().loadAll();
-      }
-      addNotification('success', `Sync ${direction} completed`);
+      const result = await window.nexus.sync[direction](answer);
+      if (result.outcome === 'question') setQuestion(result.question);
+      else addNotification(...syncedMessage(result, direction));
     } catch (err) {
       addNotification('error', `Sync ${direction} failed: ${(err as Error).message}`);
     } finally {
@@ -493,6 +515,15 @@ export const SyncSettingsView: React.FC = () => {
           <SyncHistoryLog events={syncHistory} />
         </div>
       </Card>
+
+      <SyncQuestionDialog
+        question={question}
+        onCancel={() => setQuestion(null)}
+        onKeep={(keep) => {
+          setQuestion(null);
+          if (question) void handleSyncNow(question.direction, { token: question.token, keep });
+        }}
+      />
 
       <ConfirmConnectionDialog
         warnings={confirming?.warnings ?? null}

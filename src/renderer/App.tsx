@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect } from 'react';
 import { useUIStore, useTerminalStore, useVaultStore, useSFTPStore } from './stores';
-import { useSSHClose, useTerminalPrefsCache, useVaultLocked } from './hooks';
+import { useSSHClose, useSyncStatus, useTerminalPrefsCache, useVaultLocked } from './hooks';
+import type { SyncHistoryEvent } from '../shared/types';
 import { applyTheme } from './styles/themes';
 import { LockScreen, ConnectionsView, SwitchVaultHost } from './components/vault';
 import { AppHeader, Sidebar, StatusBar } from './components/shell';
@@ -168,6 +169,13 @@ export default function App(): React.ReactElement {
   }, [setView, setLockScreenVisible]);
 
   useVaultLocked(handleVaultLocked);
+  // A pull replaced the open vault: show its hosts, keys and snippets.
+  const handleSyncStatus = useCallback((status: unknown) => {
+    const { event } = status as { event?: SyncHistoryEvent };
+    if (event?.direction !== 'pull' || event.outcome !== 'success') return;
+    if (!useUIStore.getState().lockScreenVisible) void useVaultStore.getState().loadAll();
+  }, []);
+  useSyncStatus(handleSyncStatus);
   // The upload that follows a lock (#7447).
   useEffect(() => window.nexus.sync.onLockResult(useUIStore.getState().setLockSyncError), []);
   // A session that ends on its own (shell exit, lost connection) wherever its tab is (#4322).

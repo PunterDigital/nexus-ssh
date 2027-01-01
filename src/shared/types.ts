@@ -139,6 +139,33 @@ export interface SyncState {
   updated_at: string;
 }
 
+/** One push or pull, as the sync history lists it. Never holds a password or key. */
+export interface SyncHistoryEvent {
+  id: string;
+  timestamp: string;
+  direction: 'push' | 'pull';
+  outcome: 'success' | 'conflict' | 'error';
+  details: string;
+}
+
+/** Asked before a manual sync replaces changes (#7510). */
+export interface SyncQuestion {
+  /** The button that was used. */
+  direction: 'push' | 'pull';
+  /** What the synced copy is: unchanged, changed by another device, another vault, or unreadable. */
+  remote: 'same' | 'changed' | 'different' | 'unreadable';
+  /** This vault has changes that were never synced. */
+  localChanged: boolean;
+  /** The synced copy can replace this vault (not when it doesn't open, or is another vault). */
+  canUseSynced: boolean;
+  /** Stands for both sides as they were when this was asked; an answer only counts for these. */
+  token: string;
+}
+
+export type SyncResult =
+  | { outcome: 'pushed' | 'pulled' | 'unchanged' | 'kept' }
+  | { outcome: 'question'; question: SyncQuestion };
+
 // --- Sync Backend Types ---
 
 export interface BackendConfig {

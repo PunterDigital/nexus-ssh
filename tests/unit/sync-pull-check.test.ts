@@ -15,6 +15,8 @@ import {
   type SyncVault,
   type VaultFileInfo,
 } from '../../src/main/sync/pull-check';
+import type { SyncRecord } from '../../src/main/sync/sync-record';
+import type { SyncHistoryEvent } from '../../src/shared/types';
 import { NO_PASSWORD_PULL, sameRemoteFile, syncEngine } from '../../src/main/sync/engine';
 
 // #5611: a pull used to delete the local vault, rename the download in and only then try to
@@ -27,6 +29,7 @@ interface FakeVaultFile {
   createdAt: string;
   generation: number;
   hosts: string[];
+  record?: SyncRecord | null;
 }
 
 const PASSWORD = 'correct horse';
@@ -38,6 +41,8 @@ class FakeVault {
   failNextUnlock = false;
   /** Locks asked for by the user or the system. */
   lockCount = 0;
+  history: SyncHistoryEvent[] = [];
+  device: unknown = null;
   /** Runs while the vault is closed for the swap / while it is being opened again. */
   duringSwap: (() => void) | null = null;
   duringUnlock: (() => void) | null = null;
@@ -55,7 +60,10 @@ class FakeVault {
   adapter(): ReturnType<typeof syncEngine.vault> {
     return {
       passwordFor: (dbPath) => (this.openPath === dbPath ? this.password : null),
-      localInfo: async () => this.info(this.read(this.openPath!)),
+      localInfo: async () => {
+        const file = this.read(this.openPath!);
+        return { ...this.info(file), empty: file.hosts.length === 0 };
+      },
       inspect: async (dbPath, _salt, password) => {
         const file = this.read(dbPath); // throws on garbage
         if (file.password !== password) throw new Error('file is not a database');
@@ -79,19 +87,32 @@ class FakeVault {
         this.openPath = dbPath;
         this.password = password;
       },
-      bumpGenerationIfOpen: async (dbPath) => {
-        if (this.openPath !== dbPath) return;
-        const file = this.read(dbPath);
+      isOpen: (dbPath) => this.openPath === dbPath,
+      writeRecord: async (record, generation) => {
         writeFileSync(
-          dbPath,
-          JSON.stringify({ ...file, generation: file.generation + 1 })
+          this.openPath!,
+          JSON.stringify({ ...this.read(this.openPath!), record, generation })
         );
       },
-    } satisfies SyncVault & { bumpGenerationIfOpen(p: string): Promise<void> };
+      addHistory: async (events) => void this.history.unshift(...[...events].reverse()),
+      readDevice: async () => ({ settings: { folder: 'mine' }, history: null }),
+      writeDevice: async (state) => void (this.device = state),
+    };
   }
 
-  private info(file: FakeVaultFile): VaultFileInfo {
-    return { createdAt: file.createdAt, generation: file.generation };
+  /** Add a host in the open vault, as the user would. */
+  edit(host: string): void {
+    const file = this.read(this.openPath!);
+    writeFileSync(this.openPath!, JSON.stringify({ ...file, hosts: [...file.hosts, host] }));
+  }
+
+  private info(file: FakeVaultFile): VaultFileInfo & { digest: string } {
+    return {
+      createdAt: file.createdAt,
+      generation: file.generation,
+      record: file.record ?? null,
+      digest: JSON.stringify(file.hosts),
+    };
   }
 }
 
@@ -186,7 +207,7 @@ describe('sync pull checks the download before replacing the vault', () => {
       writeVault(remoteDb(), { generation: 3, hosts: ['remote-host'] });
       writeFileSync(remoteSalt(), 'remote-salt');
       fake[when] = () => fake.requestLock();
-      await syncEngine.pull(dbPath);
+      await syncEngine.pull(dbPath, { policy: 'keep_remote' });
       expect(fake.openPath).toBeNull();
       expect(fake.password).toBeNull();
       // The checked download is in place for the next unlock.
@@ -204,7 +225,7 @@ describe('sync pull checks the download before replacing the vault', () => {
   it('refuses an older copy put back in the sync location', async () => {
     await syncEngine.push(dbPath); // generation 1 remote
     const old = readFileSync(remoteDb());
-    writeVault(dbPath, { generation: 1, hosts: ['local-host', 'added later'] });
+    fake.edit('added later');
     await syncEngine.push(dbPath); // generation 2
     writeFileSync(remoteDb(), old);
     await expect(syncEngine.pull(dbPath)).rejects.toThrow(
@@ -230,6 +251,8 @@ describe('sync pull checks the download before replacing the vault', () => {
     expect(fake.openPath).toBe(dbPath);
     expect(fake.read(dbPath + '.bak').hosts).toEqual(['local-host']);
     expect(readFileSync(dbPath + '.salt.bak', 'utf8')).toBe('local-salt');
+    // The sync settings stay this device's own.
+    expect(fake.device).toMatchObject({ settings: { folder: 'mine' } });
   });
 
   it('puts the backup back when the swapped-in file will not open', async () => {
@@ -248,6 +271,99 @@ describe('sync pull checks the download before replacing the vault', () => {
     writeFileSync(remoteSalt(), 'x');
     await expect(syncEngine.pull(dbPath)).rejects.toThrow(/needs this vault unlocked/);
     expect(localHosts()).toEqual(['local-host']);
+  });
+
+  // #7510: a pull used to replace unsynced changes, and a push what another device had synced.
+  describe('when both sides changed', () => {
+    const otherDevice = (hosts: string[]) =>
+      writeVault(remoteDb(), { generation: 2, hosts, record: null });
+    beforeEach(async () => {
+      await syncEngine.push(dbPath);
+      fake.edit('added here');
+    });
+
+    it('a pull over unsynced changes asks first, also after a restart', async () => {
+      await syncEngine.disconnect(); // forgets everything it had in memory
+      await syncEngine.configure({ type: 'filesystem', directoryPath: remoteDir });
+      const result = await syncEngine.pull(dbPath);
+      expect(result).toMatchObject({
+        outcome: 'question',
+        question: { direction: 'pull', remote: 'same', localChanged: true, canUseSynced: true },
+      });
+      expect(localHosts()).toEqual(['local-host', 'added here']);
+      expect(syncEngine.getStatus().lastError).toMatch(/never pushed/);
+    });
+
+    it('a push over the changes of another device asks first', async () => {
+      otherDevice(['local-host', 'added there']);
+      const result = await syncEngine.push(dbPath);
+      expect(result).toMatchObject({ outcome: 'question', question: { remote: 'changed' } });
+      expect(fake.read(remoteDb()).hosts).toEqual(['local-host', 'added there']);
+    });
+
+    it('does what the answer says, once, for what the question was about', async () => {
+      otherDevice(['local-host', 'added there']);
+      const ask = async () => {
+        const result = await syncEngine.push(dbPath);
+        if (result.outcome !== 'question') throw new Error('no question');
+        return result.question.token;
+      };
+      const stale = await ask();
+      fake.edit('added meanwhile');
+      expect((await syncEngine.push(dbPath, { answer: { token: stale, keep: 'remote' } })).outcome).toBe('question');
+      expect(localHosts()).toContain('added meanwhile');
+
+      const token = await ask();
+      expect(await syncEngine.push(dbPath, { answer: { token, keep: 'local' } })).toEqual({ outcome: 'pushed' });
+      const there = fake.read(remoteDb());
+      expect(there.hosts).toEqual(['local-host', 'added here', 'added meanwhile']);
+      // Newer than the copy it replaced, so the other device sees it as such.
+      expect(there.generation).toBeGreaterThan(2);
+      expect(await syncEngine.push(dbPath)).toEqual({ outcome: 'unchanged' });
+    });
+
+    it('the answer can be the synced copy', async () => {
+      otherDevice(['from there']);
+      const result = await syncEngine.pull(dbPath);
+      if (result.outcome !== 'question') throw new Error('no question');
+      const answer = { token: result.question.token, keep: 'remote' as const };
+      expect(await syncEngine.pull(dbPath, { answer })).toEqual({ outcome: 'pulled' });
+      expect(localHosts()).toEqual(['from there']);
+    });
+
+    it('follows the setting without asking', async () => {
+      otherDevice(['from there']);
+      expect(await syncEngine.pull(dbPath, { policy: 'keep_local' })).toEqual({ outcome: 'kept' });
+      expect(localHosts()).toEqual(['local-host', 'added here']);
+      expect(await syncEngine.push(dbPath, { policy: 'keep_local' })).toEqual({ outcome: 'pushed' });
+      otherDevice(['from there again']);
+      const there = fake.read(remoteDb());
+      writeVault(remoteDb(), { ...there, generation: 9 });
+      fake.edit('once more');
+      expect(await syncEngine.push(dbPath, { policy: 'keep_remote' })).toEqual({ outcome: 'pulled' });
+      expect(localHosts()).toEqual(['from there again']);
+    });
+
+    it('a push never goes over a file it cannot open without asking', async () => {
+      writeFileSync(remoteDb(), 'something else');
+      const result = await syncEngine.push(dbPath, { policy: 'keep_local' });
+      expect(result).toMatchObject({
+        outcome: 'question',
+        question: { remote: 'unreadable', canUseSynced: false },
+      });
+      expect(readFileSync(remoteDb(), 'utf8')).toBe('something else');
+    });
+
+    it('keeps the events, newest first, without the settings in them (#7444)', async () => {
+      await syncEngine.pull(dbPath);
+      await syncEngine.push(dbPath);
+      expect(fake.history.map((e) => [e.direction, e.outcome])).toEqual([
+        ['push', 'success'],
+        ['pull', 'conflict'],
+        ['push', 'success'],
+      ]);
+      expect(JSON.stringify(fake.history)).not.toContain(PASSWORD);
+    });
   });
 });
 
@@ -307,41 +423,44 @@ describe('auto-sync ticks download only when the remote changed', () => {
     rmSync(remoteDir, { recursive: true, force: true });
   });
 
+  const tick = () => syncEngine.sync('auto', dbPath);
+
   it('an unchanged remote costs no download, tick after tick', async () => {
-    for (let i = 0; i < 3; i++) expect(await syncEngine.detectConflict(dbPath)).toBe('none');
+    for (let i = 0; i < 3; i++) expect(await tick()).toEqual({ outcome: 'unchanged' });
     expect(syncEngine.downloads).toBe(0);
   });
 
-  it('a changed remote is downloaded exactly once, and the pull reuses that download', async () => {
+  it('a changed remote is downloaded exactly once and swapped in', async () => {
     otherDeviceWrites({ generation: 2, hosts: ['from other device'] });
-    expect(await syncEngine.detectConflict(dbPath)).toBe('remote_only');
-    await syncEngine.pull(dbPath);
+    expect(await tick()).toEqual({ outcome: 'pulled' });
     expect(syncEngine.downloads).toBe(1);
     expect(fake.read(dbPath).hosts).toEqual(['from other device']);
     // No temp files left behind, and the next tick sees nothing new.
     expect(readdirSync(localDir).filter((f) => f.startsWith('.sync_'))).toEqual([]);
-    expect(await syncEngine.detectConflict(dbPath)).toBe('none');
+    expect(await tick()).toEqual({ outcome: 'unchanged' });
     expect(syncEngine.downloads).toBe(1);
   });
 
   it('a remote touched without new bytes is downloaded once, then remembered', async () => {
     clock += 10;
     utimesSync(remoteDb(), clock, clock);
-    expect(await syncEngine.detectConflict(dbPath)).toBe('none');
-    expect(await syncEngine.detectConflict(dbPath)).toBe('none');
+    expect(await tick()).toEqual({ outcome: 'unchanged' });
+    expect(await tick()).toEqual({ outcome: 'unchanged' });
     expect(syncEngine.downloads).toBe(1);
   });
 
-  it('still reports a local-only change and a conflict as before', async () => {
-    writeFileSync(
-      dbPath,
-      JSON.stringify({ password: PASSWORD, createdAt: 'A', generation: 1, hosts: ['edited here'] })
-    );
-    expect(await syncEngine.detectConflict(dbPath)).toBe('local_only');
-    expect(syncEngine.downloads).toBe(0);
-    otherDeviceWrites({ generation: 2, hosts: ['edited there'] });
-    expect(await syncEngine.detectConflict(dbPath)).toBe('conflict');
-    expect(readdirSync(localDir).filter((f) => f.startsWith('.sync_'))).toEqual([]);
+  it('pushes a local change, and leaves a conflict for the user, said once', async () => {
+    fake.edit('edited here');
+    expect(await tick()).toEqual({ outcome: 'pushed' });
+    fake.edit('edited again');
+    otherDeviceWrites({ generation: 9, hosts: ['edited there'] });
+    syncEngine.downloads = 0;
+    for (let i = 0; i < 3; i++) expect((await tick()).outcome).toBe('question');
+    expect(syncEngine.downloads).toBe(1);
+    expect(fake.history.filter((e) => e.outcome === 'conflict')).toHaveLength(1);
+    expect(syncEngine.getStatus().lastError).toMatch(/both changed/);
+    expect(fake.read(dbPath).hosts).toEqual(['local-host', 'edited here', 'edited again']);
+    expect(fake.read(remoteDb()).hosts).toEqual(['edited there']);
   });
 
   it('a pull without a tick first still downloads the file itself', async () => {
@@ -413,7 +532,7 @@ describe('vaults without a .salt', () => {
     writeFileSync(dbPath + '.salt', 'local-salt');
     fake.password = PASSWORD;
     write(remote('Main Vault.db'), { generation: 2, hosts: ['from other device'] });
-    await syncEngine.pull(dbPath);
+    await syncEngine.pull(dbPath, { policy: 'keep_remote' });
     expect(fake.read(dbPath).hosts).toEqual(['from other device']);
     expect(readFileSync(dbPath + '.salt', 'utf8')).toBe('local-salt');
   });

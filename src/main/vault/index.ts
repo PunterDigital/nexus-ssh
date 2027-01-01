@@ -15,6 +15,9 @@ import {
   ARGON2_MEM_LIMIT,
 } from '../../shared/constants';
 import { VAULT_SCHEMA } from './schema';
+import { readContent, type VaultContent } from './content-digest';
+import { parseRecord, type SyncRecord, type VaultFileInfo } from '../sync/sync-record';
+import type { SyncHistoryEvent } from '../../shared/types';
 import {
   initSodium,
   generateSalt,
@@ -44,6 +47,18 @@ function dbGet<T = unknown>(db: Database, sql: string, params: unknown[] = []): 
     });
   });
 }
+
+function dbAll(db: Database, sql: string): Promise<Array<Record<string, unknown>>> {
+  return new Promise((resolve, reject) => {
+    db.all(sql, [], (err: Error | null, rows: Array<Record<string, unknown>>) => {
+      if (err) reject(err);
+      else resolve(rows ?? []);
+    });
+  });
+}
+
+/** The vault's salt, or null for one without a master password. */
+const readSalt = (saltPath: string) => fs.readFile(saltPath, 'utf-8').catch(() => null);
 
 function dbExec(db: Database, sql: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -103,22 +118,35 @@ function openDatabaseReadOnly(filePath: string): Promise<Database> {
 
 /** app_meta key counting pushes, so a pull can refuse an older copy (#5611). */
 const SYNC_GENERATION_KEY = 'sync_generation';
+/** app_meta key with the marks of the last syncs (sync-record.ts, #7510). */
+const SYNC_RECORD_KEY = 'sync_record';
+/** app_meta key with the latest sync events, newest first (#7444). */
+const SYNC_HISTORY_KEY = 'sync_history';
+const SYNC_HISTORY_LENGTH = 20;
 
-/** The identity and sync generation stored in a vault's app_meta (#5611). */
-export interface VaultSyncInfo {
-  createdAt: string | null;
-  generation: number;
+async function readMeta(db: Database, key: string): Promise<string | null> {
+  const row = await dbGet<{ value: string }>(db, `SELECT value FROM app_meta WHERE key = ?`, [key]);
+  return row?.value ?? null;
 }
 
-async function readSyncInfo(db: Database): Promise<VaultSyncInfo> {
-  const row = async (key: string) =>
-    (await dbGet<{ value: string } | undefined>(db, `SELECT value FROM app_meta WHERE key = ?`, [key]))
-      ?.value ?? null;
-  const generation = Number.parseInt((await row(SYNC_GENERATION_KEY)) ?? '0', 10);
+function writeMeta(db: Database, key: string, value: string): Promise<void> {
+  return dbRun(db, `INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)`, [key, value]);
+}
+
+/** The identity, sync generation and sync marks stored in a vault's app_meta (#5611). */
+async function readSyncInfo(db: Database): Promise<VaultFileInfo> {
+  const generation = Number.parseInt((await readMeta(db, SYNC_GENERATION_KEY)) ?? '0', 10);
   return {
-    createdAt: await row('created_at'),
+    createdAt: await readMeta(db, 'created_at'),
     generation: Number.isFinite(generation) && generation > 0 ? generation : 0,
+    record: parseRecord(await readMeta(db, SYNC_RECORD_KEY)),
   };
+}
+
+/** What belongs to this device and not to the synced data: its sync settings and history. */
+export interface DeviceSyncState {
+  settings: Record<string, unknown> | null;
+  history: string | null;
 }
 
 function closeDatabase(db: Database): Promise<void> {
@@ -533,35 +561,74 @@ class VaultEngine {
   // -----------------------------------------------------------------------
 
   /** The open vault's identity and sync generation. */
-  async readSyncInfo(): Promise<VaultSyncInfo> {
+  async readSyncInfo(): Promise<VaultFileInfo> {
     return readSyncInfo(this.getDb());
   }
 
-  /** Count one more push: the copy that is uploaded next carries the new generation. */
-  async bumpSyncGeneration(): Promise<number> {
+  /** A digest of what the user keeps in the open vault, to see later if it changed (#7510). */
+  async readContent(): Promise<VaultContent> {
     const db = this.getDb();
-    const next = (await readSyncInfo(db)).generation + 1;
-    await dbRun(db, `INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)`, [
-      SYNC_GENERATION_KEY,
-      String(next),
-    ]);
-    return next;
+    return readContent((sql) => dbAll(db, sql), await readSalt(`${this.vaultPath}.salt`));
+  }
+
+  /** Keep the sync marks; the copy that is uploaded next carries them and the generation. */
+  async writeSyncRecord(record: SyncRecord, generation: number): Promise<void> {
+    const db = this.getDb();
+    await writeMeta(db, SYNC_GENERATION_KEY, String(generation));
+    await writeMeta(db, SYNC_RECORD_KEY, JSON.stringify(record));
+  }
+
+  async readSyncHistory(): Promise<SyncHistoryEvent[]> {
+    try {
+      const events = JSON.parse((await readMeta(this.getDb(), SYNC_HISTORY_KEY)) ?? '[]');
+      return Array.isArray(events) ? events : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Add sync events (oldest first) to the vault's history (#7444). */
+  async addSyncHistory(events: SyncHistoryEvent[]): Promise<void> {
+    const db = this.getDb();
+    const all = [...[...events].reverse(), ...(await this.readSyncHistory())];
+    await writeMeta(db, SYNC_HISTORY_KEY, JSON.stringify(all.slice(0, SYNC_HISTORY_LENGTH)));
+  }
+
+  /** A pull replaces the whole file, but this device keeps its own sync settings and history. */
+  async readDeviceSyncState(): Promise<DeviceSyncState> {
+    const db = this.getDb();
+    return {
+      settings: (await dbGet<Record<string, unknown>>(db, `SELECT * FROM sync_state LIMIT 1`)) ?? null,
+      history: await readMeta(db, SYNC_HISTORY_KEY),
+    };
+  }
+
+  async writeDeviceSyncState({ settings, history }: DeviceSyncState): Promise<void> {
+    const db = this.getDb();
+    if (settings) {
+      const columns = Object.keys(settings);
+      await dbRun(db, `DELETE FROM sync_state`);
+      await dbRun(
+        db,
+        `INSERT INTO sync_state (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+        Object.values(settings),
+      );
+    }
+    await writeMeta(db, SYNC_HISTORY_KEY, history ?? '[]');
   }
 
   /**
-   * Open another vault file read-only with `password` (and its own salt) and read its sync
-   * info, without touching the open vault. Throws if the file doesn't open with it.
+   * Open another vault file read-only with `password` (and its own salt) and read its sync info
+   * and a digest of its content, without touching the open vault. Without a password (a vault
+   * that opens with a hardware key) the open vault's own key is tried. Throws if the file doesn't open.
    */
-  async inspectFile(dbPath: string, saltPath: string, password: string): Promise<VaultSyncInfo> {
+  async inspectFile(
+    dbPath: string,
+    saltPath: string,
+    password: string | null,
+  ): Promise<VaultFileInfo & { digest: string }> {
     await initSodium();
-    const salt = Buffer.from(await fs.readFile(saltPath, 'utf-8'), 'base64');
-    // The usual pull brings the same salt back (it only changes with the password): the open
-    // vault's key is then the key, and Argon2id needn't run again (#5661).
-    const sameKey =
-      this.dbKey !== null &&
-      this.keySalt === salt.toString('base64') &&
-      this.cachedPassword === password;
-    const key = sameKey ? Buffer.from(this.dbKey!) : await deriveKey(password, salt);
+    const key = await this.keyForFile(saltPath, password);
     const hexKey = key.toString('hex');
     zeroBuffer(key);
     const db = await openDatabaseReadOnly(dbPath);
@@ -571,10 +638,26 @@ class VaultEngine {
       await dbRun(db, `PRAGMA kdf_iter = 0;`);
       // Reading a table proves the key (SQLCipher checks every page's HMAC).
       await dbGet(db, `SELECT count(*) AS cnt FROM hosts;`);
-      return await readSyncInfo(db);
+      const { digest } = await readContent((sql) => dbAll(db, sql), await readSalt(saltPath));
+      return { ...(await readSyncInfo(db)), digest };
     } finally {
       await closeDatabase(db).catch(() => {});
     }
+  }
+
+  private async keyForFile(saltPath: string, password: string | null): Promise<Buffer> {
+    if (!password) {
+      if (!this.dbKey) throw new Error('Vault is locked');
+      return Buffer.from(this.dbKey);
+    }
+    const salt = Buffer.from(await fs.readFile(saltPath, 'utf-8'), 'base64');
+    // The usual pull brings the same salt back (it only changes with the password): the open
+    // vault's key is then the key, and Argon2id needn't run again (#5661).
+    const sameKey =
+      this.dbKey !== null &&
+      this.keySalt === salt.toString('base64') &&
+      this.cachedPassword === password;
+    return sameKey ? Buffer.from(this.dbKey!) : deriveKey(password, salt);
   }
 
   // -----------------------------------------------------------------------

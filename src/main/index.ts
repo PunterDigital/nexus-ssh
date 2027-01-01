@@ -14,6 +14,7 @@ import { sshManager } from './ssh/index';
 import { hostKeyPrompter } from './ssh/host-key';
 import { sftpManager } from './sftp/index';
 import { syncEngine } from './sync/engine';
+import { initSyncSchedule, stopSyncSchedule } from './sync/schedule';
 import { securityManager } from './security';
 import { sessionGuard } from './security/session-guard';
 import { getCSPHeader } from './security/csp';
@@ -209,6 +210,9 @@ app.whenReady().then(async () => {
   // Initialise security monitoring (idle auto-lock, power-monitor listeners)
   securityManager.init();
 
+  // Syncs by interval and after an unlock (#7444)
+  initSyncSchedule();
+
   // Background update checks (installed builds only; never blocks startup)
   startUpdateChecks();
 });
@@ -241,7 +245,7 @@ app.on('before-quit', async (event) => {
     return;
   }
   securityManager.destroy();
-  syncEngine.stopAutoSync();
+  stopSyncSchedule();
   try {
     await syncEngine.disconnect();
   } catch {

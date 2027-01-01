@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { HostKeyPrompt, HostKeyVerification, SSHCloseInfo, UpdateStatus } from '../shared/types';
+import type { HostKeyPrompt, HostKeyVerification, SSHCloseInfo, SyncResult, UpdateStatus } from '../shared/types';
 
 /**
  * Nexus preload script.
@@ -261,10 +261,10 @@ const nexusAPI = {
       call('sync:configure', config),
     getConfig: () =>
       call('sync:get-config'),
-    push: () =>
-      call('sync:push'),
-    pull: () =>
-      call('sync:pull'),
+    push: (answer?: { token: string; keep: 'local' | 'remote' }) =>
+      call<SyncResult>('sync:push', answer),
+    pull: (answer?: { token: string; keep: 'local' | 'remote' }) =>
+      call<SyncResult>('sync:pull', answer),
     getStatus: () =>
       call('sync:get-status'),
     setEnabled: (enabled: boolean) =>
