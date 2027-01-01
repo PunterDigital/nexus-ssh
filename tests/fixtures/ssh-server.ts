@@ -11,7 +11,7 @@
  * - Optional per-request delays so transfers are slow enough to pause.
  */
 
-import { Server, utils, type Attributes, type Connection, type SFTPWrapper } from 'ssh2';
+import { Server, utils, type Algorithms, type Attributes, type Connection, type SFTPWrapper } from 'ssh2';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -24,6 +24,8 @@ export interface TestServerOptions {
   password?: string;
   /** Listen here instead of on a free port: a server that came back with another host key. */
   port?: number;
+  /** An old server: an RSA host key, and only these algorithms (#7500). */
+  oldAlgorithms?: Algorithms;
   /** Delay before acknowledging each SFTP WRITE (slows uploads). */
   writeDelayMs?: number;
   /** Delay before answering each SFTP READ (slows downloads). */
@@ -79,12 +81,14 @@ export function generateEd25519KeyPair(): { private: string; public: string } {
 export async function startTestServer(opts: TestServerOptions): Promise<TestServer> {
   const username = opts.username ?? 'tester';
   const password = opts.password ?? 'test-password';
-  const hostKey = generateEd25519KeyPair().private;
+  const hostKey = opts.oldAlgorithms
+    ? utils.generateKeyPairSync('rsa', { bits: 2048 }).private
+    : generateEd25519KeyPair().private;
   const clients = new Set<Connection>();
   const commands: string[] = [];
   let refusing = false;
 
-  const server = new Server({ hostKeys: [hostKey] }, (client) => {
+  const server = new Server({ hostKeys: [hostKey], algorithms: opts.oldAlgorithms }, (client) => {
     clients.add(client);
     client.on('close', () => clients.delete(client));
     client.on('error', () => {});

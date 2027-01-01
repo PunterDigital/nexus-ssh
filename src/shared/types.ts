@@ -6,6 +6,9 @@
 
 export type KeyType = 'rsa' | 'ed25519' | 'ecdsa';
 
+/** How a host logs in. */
+export type AuthMethod = 'password' | 'identity' | 'key';
+
 export type OSType = 'linux' | 'windows' | 'macos' | 'freebsd' | 'other';
 
 export type SyncBackendType = 'sftp' | 'ftp' | 's3' | 'filesystem' | 'webdav';
@@ -54,9 +57,14 @@ export interface Host {
   hostname: string;
   port: number;
   username: string | null;
-  password: string | null;
+  /** Whether a password is saved. The password itself stays in the main process (#7488). */
+  has_password: boolean;
+  /** Null on hosts saved before #7505: see shared/login-method.ts. */
+  auth_method: AuthMethod | null;
   identity_id: string | null;
   key_id: string | null;
+  /** SHA-1 methods may be used, for a server that knows nothing newer (#7500). */
+  allow_old_algorithms: boolean;
   keepalive_interval: number;
   compression: boolean;
   os_type: OSType | null;
@@ -67,6 +75,24 @@ export interface Host {
   created_at: string;
   updated_at: string;
 }
+
+/** A host as the vault has it. Main process only. */
+export type StoredHost = Omit<Host, 'has_password'> & { password: string | null };
+
+/** What the window sends to save one. `password`: left out keeps the saved one, null removes it. */
+export type HostInput = Omit<
+  Host,
+  'id' | 'sort_order' | 'last_connected' | 'created_at' | 'updated_at' | 'has_password'
+> & { password?: string | null; sort_order?: number };
+
+/** Test Connection: the login of a host as the form has it now, saved or not (#7505). */
+export type HostLoginDraft = Pick<
+  HostInput,
+  'hostname' | 'port' | 'username' | 'password' | 'group_id' | 'auth_method' | 'identity_id' | 'key_id' | 'allow_old_algorithms'
+> & {
+  /** The saved host, for a password that wasn't changed. */
+  hostId?: string;
+};
 
 export interface Tag {
   id: string;
@@ -84,11 +110,23 @@ export interface Identity {
   vault_id: string;
   name: string;
   username: string | null;
-  password: string | null;
+  /** Whether a password is saved. The password itself stays in the main process (#7488). */
+  has_password: boolean;
   key_id: string | null;
   created_at: string;
   updated_at: string;
 }
+
+/** An identity as the vault has it. Main process only. */
+export type StoredIdentity = Omit<Identity, 'has_password'> & { password: string | null };
+
+/** What the window sends to save one; `password` as in HostInput. */
+export type IdentityInput = Omit<Identity, 'id' | 'created_at' | 'updated_at' | 'has_password'> & {
+  password?: string | null;
+};
+
+/** Whose saved password to show. */
+export type PasswordOwner = 'host' | 'identity';
 
 export interface SSHKey {
   id: string;
@@ -233,6 +271,7 @@ export interface ResolvedCredentials {
   password?: string;
   privateKey?: string;
   passphrase?: string;
+  allowOldAlgorithms?: boolean;
 }
 
 export type SSHSessionStatus = 'connecting' | 'connected' | 'disconnected' | 'error';

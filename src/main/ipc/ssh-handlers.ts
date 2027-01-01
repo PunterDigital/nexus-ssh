@@ -5,7 +5,9 @@
 import { ipcMain } from 'electron';
 import { v4 as uuidv4 } from 'uuid';
 import { IPC } from '../../shared/constants';
-import type { ConnectedSession, ResolvedCredentials } from '../../shared/types';
+import type { ConnectedSession, HostLoginDraft, ResolvedCredentials } from '../../shared/types';
+import { Client } from 'ssh2';
+import { answerPrompts, explainHandshakeError, loginConfig } from '../ssh/connect-config';
 import { sshManager, HANDSHAKE_TIMEOUT_MS } from '../ssh/index';
 import { createHostVerifier, hostKeyPrompter } from '../ssh/host-key';
 import * as crud from '../vault/crud';
@@ -120,42 +122,25 @@ export function registerSSHHandlers(): void {
   });
 
   // ── SSH_TEST_CONNECT ────────────────────────────────────────
-  // Quick test with raw credentials — no saved host required
+  // Tries the login of a host as the form has it now, with the same rules as a saved one (#7505)
   ipcMain.handle(
     IPC.SSH_TEST_CONNECT,
-    async (
-      _event,
-      opts: {
-        hostname: string;
-        port: number;
-        username: string;
-        password?: string;
-        keyId?: string;
-      },
-    ) => {
-      const { Client } = require('ssh2');
-
-      // Resolve key material from the vault if a keyId was provided
-      let privateKey: string | undefined;
-      let passphrase: string | undefined;
-      if (opts.keyId) {
-        try {
-          const sshKey = await crud.getSSHKey(opts.keyId);
-          if (!sshKey) {
-            return fail('SSH key not found in vault');
-          }
-          privateKey = sshKey.private_key;
-          passphrase = sshKey.passphrase || undefined;
-        } catch (err: unknown) {
-          return fail(
-            err instanceof Error ? err.message : 'Failed to load SSH key',
-          );
-        }
+    async (_event, { hostId, password, ...draft }: HostLoginDraft) => {
+      let credentials: ResolvedCredentials;
+      try {
+        credentials = await crud.resolveCredentials({
+          ...draft,
+          // Left out: the saved one, which the window doesn't have (#7488).
+          password:
+            password === undefined && hostId ? await crud.getSavedPassword('host', hostId) : (password ?? null),
+        });
+      } catch (err: unknown) {
+        return fail(err instanceof Error ? err.message : String(err));
       }
 
       return new Promise((resolve) => {
         const client = new Client();
-        const hostKey = createHostVerifier(opts.hostname, opts.port);
+        const hostKey = createHostVerifier(credentials.hostname, credentials.port);
         const timer = setTimeout(() => {
           hostKey.dismiss();
           try { client.end(); } catch { /* ignore */ }
@@ -171,27 +156,23 @@ export function registerSSHHandlers(): void {
         client.on('error', (err: Error) => {
           clearTimeout(timer);
           hostKey.dismiss();
-          resolve(fail(hostKey.rejected ? 'Host key was not trusted' : err.message));
+          resolve(
+            fail(
+              hostKey.rejected
+                ? 'Host key was not trusted'
+                : explainHandshakeError(err, { allowOld: credentials.allowOldAlgorithms }).message,
+            ),
+          );
         });
 
-        const connectConfig: Record<string, unknown> = {
-          host: opts.hostname,
-          port: opts.port,
-          username: opts.username,
-          readyTimeout: HANDSHAKE_TIMEOUT_MS,
-          tryKeyboard: true,
-          hostVerifier: hostKey.hostVerifier,
-        };
-        if (privateKey) {
-          connectConfig.privateKey = privateKey;
-          if (passphrase) connectConfig.passphrase = passphrase;
-        }
-        if (opts.password) {
-          connectConfig.password = opts.password;
-        }
+        answerPrompts(client, credentials.password);
 
         try {
-          client.connect(connectConfig);
+          client.connect({
+            ...loginConfig(credentials),
+            readyTimeout: HANDSHAKE_TIMEOUT_MS,
+            hostVerifier: hostKey.hostVerifier,
+          });
         } catch (err: unknown) {
           clearTimeout(timer);
           resolve(fail(err instanceof Error ? err.message : String(err)));

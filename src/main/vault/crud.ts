@@ -5,18 +5,21 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { vaultEngine } from './index';
+import { resolveLogin, type LoginHost } from './credentials';
 import { DEFAULT_SSH_PORT, DEFAULT_KEEPALIVE_INTERVAL } from '../../shared/constants';
 import type {
   Vault,
   Group,
-  Host,
-  Identity,
+  StoredHost,
+  StoredIdentity,
   SSHKey,
   Tag,
   KnownHost,
   Snippet,
   SyncState,
   ResolvedCredentials,
+  AuthMethod,
+  PasswordOwner,
 } from '../../shared/types';
 
 // ---------------------------------------------------------------------------
@@ -58,16 +61,20 @@ function dbAll<T>(sql: string, params: unknown[] = []): Promise<T[]> {
 // ---------------------------------------------------------------------------
 
 /** A table row as SQLite returns it: booleans are still 0/1. */
-type HostRow = Omit<Host, 'compression'> & { compression: number };
+type HostRow = Omit<StoredHost, 'compression' | 'allow_old_algorithms'> & {
+  compression: number;
+  allow_old_algorithms: number | null;
+};
 type KnownHostRow = Omit<KnownHost, 'trusted'> & { trusted: number };
 type SnippetRow = Omit<Snippet, 'run_on_connect'> & { run_on_connect: number };
 type SyncStateRow = Omit<SyncState, 'enabled'> & { enabled: number };
 
-function mapHostRow(row: HostRow | undefined): Host | undefined {
+function mapHostRow(row: HostRow | undefined): StoredHost | undefined {
   if (!row) return undefined;
   return {
     ...row,
     compression: !!row.compression,
+    allow_old_algorithms: !!row.allow_old_algorithms,
   };
 }
 
@@ -251,7 +258,7 @@ export async function deleteGroup(id: string): Promise<void> {
 // Hosts
 // ============================================================
 
-export async function listHosts(vaultId: string): Promise<Host[]> {
+export async function listHosts(vaultId: string): Promise<StoredHost[]> {
   const rows = await dbAll<HostRow>(
     'SELECT * FROM hosts WHERE vault_id = ? ORDER BY sort_order ASC, label ASC',
     [vaultId],
@@ -259,7 +266,7 @@ export async function listHosts(vaultId: string): Promise<Host[]> {
   return rows.map((r) => mapHostRow(r)!);
 }
 
-export async function getHost(id: string): Promise<Host | undefined> {
+export async function getHost(id: string): Promise<StoredHost | undefined> {
   const row = await dbGet<HostRow>('SELECT * FROM hosts WHERE id = ?', [id]);
   return mapHostRow(row);
 }
@@ -274,19 +281,21 @@ export async function createHost(data: {
   password?: string;
   identity_id?: string;
   key_id?: string;
+  auth_method?: AuthMethod;
+  allow_old_algorithms?: boolean;
   keepalive_interval?: number;
   compression?: boolean;
   os_type?: string;
   notes?: string;
   colour?: string;
-}): Promise<Host> {
+}): Promise<StoredHost> {
   const id = uuidv4();
   const now = new Date().toISOString();
   await dbRun(
     `INSERT INTO hosts (id, vault_id, group_id, label, hostname, port, username, password,
-       identity_id, key_id, keepalive_interval, compression, os_type, notes, colour, sort_order,
-       last_connected, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+       identity_id, key_id, auth_method, allow_old_algorithms, keepalive_interval, compression,
+       os_type, notes, colour, sort_order, last_connected, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
     [
       id,
       data.vault_id,
@@ -298,6 +307,8 @@ export async function createHost(data: {
       data.password ?? null,
       data.identity_id ?? null,
       data.key_id ?? null,
+      data.auth_method ?? null,
+      data.allow_old_algorithms ? 1 : null,
       data.keepalive_interval ?? DEFAULT_KEEPALIVE_INTERVAL,
       data.compression ? 1 : 0,
       data.os_type ?? null,
@@ -313,14 +324,14 @@ export async function createHost(data: {
 
 export async function updateHost(
   id: string,
-  data: Partial<Omit<Host, 'id' | 'created_at' | 'updated_at'>>,
-): Promise<Host> {
+  data: Partial<Omit<StoredHost, 'id' | 'created_at' | 'updated_at'>>,
+): Promise<StoredHost> {
   const fields: string[] = [];
   const params: unknown[] = [];
 
   const directFields = [
     'vault_id', 'group_id', 'label', 'hostname', 'port', 'username',
-    'password', 'identity_id', 'key_id', 'keepalive_interval', 'os_type', 'notes',
+    'password', 'identity_id', 'key_id', 'auth_method', 'keepalive_interval', 'os_type', 'notes',
     'colour', 'sort_order', 'last_connected',
   ] as const;
 
@@ -335,6 +346,11 @@ export async function updateHost(
   if (data.compression !== undefined) {
     fields.push('compression = ?');
     params.push(data.compression ? 1 : 0);
+  }
+  // Off is NULL, as in a vault from before the column
+  if (data.allow_old_algorithms !== undefined) {
+    fields.push('allow_old_algorithms = ?');
+    params.push(data.allow_old_algorithms ? 1 : null);
   }
 
   if (fields.length === 0) {
@@ -366,94 +382,34 @@ export async function updateLastConnected(id: string): Promise<void> {
 // Credential Inheritance Resolution
 // ============================================================
 
-export async function resolveCredentials(hostId: string): Promise<ResolvedCredentials> {
-  // 1. Get the host
-  const host = await getHost(hostId);
-  if (!host) throw new Error(`Host not found: ${hostId}`);
+const loginLookup = {
+  group: (id: string) => dbGet<Group>('SELECT * FROM groups WHERE id = ?', [id]),
+  identity: (id: string) => dbGet<StoredIdentity>('SELECT * FROM identities WHERE id = ?', [id]),
+  sshKey: (id: string) => dbGet<SSHKey>('SELECT * FROM ssh_keys WHERE id = ?', [id]),
+};
 
-  // 2. Start with host's own values
-  let hostname = host.hostname;
-  let port: number | null = host.port;
-  let username: string | null = host.username;
-  let password: string | null = host.password;
-  let identityId: string | null = host.identity_id;
+/** What to connect with: for a saved host (by id), or one as the form has it now. */
+export async function resolveCredentials(host: string | LoginHost): Promise<ResolvedCredentials> {
+  const record = typeof host === 'string' ? await getHost(host) : host;
+  if (!record) throw new Error(`Host not found: ${host as string}`);
+  return resolveLogin(record, loginLookup);
+}
 
-  // 3. Walk up the group chain for missing values
-  let groupId: string | null = host.group_id;
-  while (groupId && (username === null || port === null || identityId === null)) {
-    const group = await dbGet<Group>('SELECT * FROM groups WHERE id = ?', [groupId]);
-    if (!group) break;
-
-    if (username === null && group.default_username !== null) {
-      username = group.default_username;
-    }
-    if (port === null && group.default_port !== null) {
-      port = group.default_port;
-    }
-    if (identityId === null && group.default_identity_id !== null) {
-      identityId = group.default_identity_id;
-    }
-
-    groupId = group.parent_id;
-  }
-
-  // Apply defaults if still null
-  if (port === null) port = DEFAULT_SSH_PORT;
-
-  // 4. If identity_id is resolved, load the identity
-  let privateKey: string | undefined;
-  let passphrase: string | undefined;
-
-  if (identityId) {
-    const identity = await dbGet<Identity>('SELECT * FROM identities WHERE id = ?', [identityId]);
-    if (identity) {
-      // Identity username overrides if host had no username
-      if (username === null && identity.username !== null) {
-        username = identity.username;
-      }
-      // Identity password as fallback
-      if (password === null && identity.password !== null) {
-        password = identity.password;
-      }
-      // Load SSH key if referenced
-      if (identity.key_id) {
-        const sshKey = await dbGet<SSHKey>('SELECT * FROM ssh_keys WHERE id = ?', [identity.key_id]);
-        if (sshKey) {
-          privateKey = sshKey.private_key;
-          passphrase = sshKey.passphrase ?? undefined;
-        }
-      }
-    }
-  }
-
-  // 4b. If host has a direct key_id (non-identity SSH key mode), use it
-  if (!privateKey && host.key_id) {
-    const sshKey = await dbGet<SSHKey>('SELECT * FROM ssh_keys WHERE id = ?', [host.key_id]);
-    if (sshKey) {
-      privateKey = sshKey.private_key;
-      passphrase = sshKey.passphrase ?? undefined;
-    }
-  }
-
-  // 5. Build result
-  const result: ResolvedCredentials = {
-    hostname,
-    port,
-    username: username ?? '',
-  };
-  if (password !== null) result.password = password;
-  if (privateKey !== undefined) result.privateKey = privateKey;
-  if (passphrase !== undefined) result.passphrase = passphrase;
-
-  return result;
+/** The saved password of one host or identity. */
+export async function getSavedPassword(owner: PasswordOwner, id: string): Promise<string | null> {
+  const row = await dbGet<{ password: string | null }>(
+    owner === 'host' ? 'SELECT password FROM hosts WHERE id = ?' : 'SELECT password FROM identities WHERE id = ?',
+    [id],
+  );
+  return row?.password ?? null;
 }
 
 // ============================================================
 // Identities
 // ============================================================
 
-export async function listIdentities(vaultId: string): Promise<Identity[]> {
-  return dbAll<Identity>(
+export async function listIdentities(vaultId: string): Promise<StoredIdentity[]> {
+  return dbAll<StoredIdentity>(
     'SELECT * FROM identities WHERE vault_id = ? ORDER BY name ASC',
     [vaultId],
   );
@@ -465,7 +421,7 @@ export async function createIdentity(data: {
   username?: string;
   password?: string;
   key_id?: string;
-}): Promise<Identity> {
+}): Promise<StoredIdentity> {
   const id = uuidv4();
   const now = new Date().toISOString();
   await dbRun(
@@ -482,14 +438,14 @@ export async function createIdentity(data: {
       now,
     ],
   );
-  const identity = await dbGet<Identity>('SELECT * FROM identities WHERE id = ?', [id]);
+  const identity = await dbGet<StoredIdentity>('SELECT * FROM identities WHERE id = ?', [id]);
   return identity!;
 }
 
 export async function updateIdentity(
   id: string,
-  data: Partial<Omit<Identity, 'id' | 'created_at' | 'updated_at'>>,
-): Promise<Identity> {
+  data: Partial<Omit<StoredIdentity, 'id' | 'created_at' | 'updated_at'>>,
+): Promise<StoredIdentity> {
   const fields: string[] = [];
   const params: unknown[] = [];
 
@@ -503,7 +459,7 @@ export async function updateIdentity(
   }
 
   if (fields.length === 0) {
-    const identity = await dbGet<Identity>('SELECT * FROM identities WHERE id = ?', [id]);
+    const identity = await dbGet<StoredIdentity>('SELECT * FROM identities WHERE id = ?', [id]);
     if (!identity) throw new Error(`Identity not found: ${id}`);
     return identity;
   }
@@ -513,7 +469,7 @@ export async function updateIdentity(
   params.push(id);
 
   await dbRun(`UPDATE identities SET ${fields.join(', ')} WHERE id = ?`, params);
-  const identity = await dbGet<Identity>('SELECT * FROM identities WHERE id = ?', [id]);
+  const identity = await dbGet<StoredIdentity>('SELECT * FROM identities WHERE id = ?', [id]);
   if (!identity) throw new Error(`Identity not found: ${id}`);
   return identity;
 }

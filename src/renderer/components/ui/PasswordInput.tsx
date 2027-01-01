@@ -4,14 +4,21 @@ import { IconButton } from './IconButton';
 import { Input, type InputProps } from './Input';
 import { cx } from './cx';
 
-export type PasswordInputProps = Omit<InputProps, 'type' | 'leadingIcon'>;
+export interface PasswordInputProps extends Omit<InputProps, 'type' | 'leadingIcon' | 'onShow'> {
+  /** Runs before the text is shown, to fetch a saved password that isn't in the field yet. */
+  onShow?: () => Promise<void>;
+}
 
 /**
  * Password field with a show / hide toggle on the right. The toggle is a real button (keyboard
  * reachable, "Show password" / "Hide password", aria-pressed), so it works without a mouse.
  */
-export function PasswordInput({ size = 'md', className, ...rest }: PasswordInputProps) {
+export function PasswordInput({ size = 'md', className, onShow, ...rest }: PasswordInputProps) {
   const [visible, setVisible] = useState(false);
+  const toggle = async () => {
+    if (!visible) await onShow?.();
+    setVisible(!visible);
+  };
   return (
     <div className="relative w-full">
       <Input
@@ -28,7 +35,7 @@ export function PasswordInput({ size = 'md', className, ...rest }: PasswordInput
         label={visible ? 'Hide password' : 'Show password'}
         pressed={visible}
         disabled={rest.disabled}
-        onClick={() => setVisible((v) => !v)}
+        onClick={() => void toggle()}
         className={cx(
           'absolute top-1/2 -translate-y-1/2',
           size === 'sm' ? 'right-0' : 'right-1'

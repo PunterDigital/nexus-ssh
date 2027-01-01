@@ -2,7 +2,13 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   ConnectedSession,
   HostKeyPrompt,
+  Host,
+  HostInput,
   HostKeyVerification,
+  HostLoginDraft,
+  Identity,
+  IdentityInput,
+  PasswordOwner,
   KnownHostEntry,
   SSHCloseInfo,
   SyncResult,
@@ -128,15 +134,18 @@ const nexusAPI = {
     list: (vaultId: string) => call('hosts:list', vaultId),
     get: (id: string) => call('hosts:get', id),
     create: (data: unknown) => call('hosts:create', data),
-    update: (id: string, data: unknown) => call('hosts:update', id, data),
+    update: (id: string, data: Partial<HostInput>) => call<Host>('hosts:update', id, data),
     delete: (id: string) => call('hosts:delete', id),
   },
   identities: {
     list: (vaultId: string) => call('identities:list', vaultId),
     create: (data: unknown) => call('identities:create', data),
-    update: (id: string, data: unknown) => call('identities:update', id, data),
+    update: (id: string, data: Partial<IdentityInput>) => call<Identity>('identities:update', id, data),
     delete: (id: string) => call('identities:delete', id),
   },
+  /** One saved password, when the user selects Show (#7488). */
+  savedPassword: (owner: PasswordOwner, id: string) =>
+    call<string | null>('saved-password:get', owner, id),
   tags: {
     list: () => call('tags:list'),
     create: (data: unknown) => call('tags:create', data),
@@ -154,8 +163,7 @@ const nexusAPI = {
   // ── SSH ────────────────────────────────────────────────────
   ssh: {
     connect: (hostId: string) => call<ConnectedSession>('ssh:connect', hostId),
-    testConnect: (opts: { hostname: string; port: number; username: string; password?: string; keyId?: string }) =>
-      call('ssh:test-connect', opts),
+    testConnect: (login: HostLoginDraft) => call('ssh:test-connect', login),
     markReady: (sessionId: string) => call<string>('ssh:mark-ready', sessionId),
     disconnect: (sessionId: string) =>
       call('ssh:disconnect', sessionId),

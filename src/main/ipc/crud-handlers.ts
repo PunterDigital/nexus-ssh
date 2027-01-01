@@ -4,9 +4,14 @@
 
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/constants';
-import type { KnownHostEntry } from '../../shared/types';
+import type { KnownHostEntry, PasswordOwner } from '../../shared/types';
 import { savedFingerprint } from '../ssh/host-key';
 import * as crud from '../vault/crud';
+
+/** A host or identity as the window gets it: whether it has a password, not which (#7488). */
+function forWindow<T extends { password: string | null }>({ password, ...rest }: T) {
+  return { ...rest, has_password: !!password };
+}
 
 /** Wrap a handler result in a standardised envelope. */
 function ok<T>(data: T) {
@@ -92,7 +97,7 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.HOSTS_LIST, async (_event, vaultId: string) => {
     try {
-      return ok(await crud.listHosts(vaultId));
+      return ok((await crud.listHosts(vaultId)).map(forWindow));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -102,7 +107,7 @@ export function registerCrudHandlers(): void {
     try {
       const host = await crud.getHost(id);
       if (!host) throw new Error(`Host not found: ${id}`);
-      return ok(host);
+      return ok(forWindow(host));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -110,7 +115,7 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.HOSTS_CREATE, async (_event, data: Parameters<typeof crud.createHost>[0]) => {
     try {
-      return ok(await crud.createHost(data));
+      return ok(forWindow(await crud.createHost(data)));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -118,7 +123,7 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.HOSTS_UPDATE, async (_event, id: string, data: Parameters<typeof crud.updateHost>[1]) => {
     try {
-      return ok(await crud.updateHost(id, data));
+      return ok(forWindow(await crud.updateHost(id, data)));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -139,7 +144,7 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.IDENTITIES_LIST, async (_event, vaultId: string) => {
     try {
-      return ok(await crud.listIdentities(vaultId));
+      return ok((await crud.listIdentities(vaultId)).map(forWindow));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -147,7 +152,7 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.IDENTITIES_CREATE, async (_event, data: Parameters<typeof crud.createIdentity>[0]) => {
     try {
-      return ok(await crud.createIdentity(data));
+      return ok(forWindow(await crud.createIdentity(data)));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -155,7 +160,7 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.IDENTITIES_UPDATE, async (_event, id: string, data: Parameters<typeof crud.updateIdentity>[1]) => {
     try {
-      return ok(await crud.updateIdentity(id, data));
+      return ok(forWindow(await crud.updateIdentity(id, data)));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -165,6 +170,16 @@ export function registerCrudHandlers(): void {
     try {
       await crud.deleteIdentity(id);
       return ok(null);
+    } catch (err: unknown) {
+      return fail(err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  // ── One saved password, when the user selects Show (#7488) ────
+
+  ipcMain.handle(IPC.SAVED_PASSWORD, async (_event, owner: PasswordOwner, id: string) => {
+    try {
+      return ok(await crud.getSavedPassword(owner, id));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }

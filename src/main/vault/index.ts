@@ -15,6 +15,7 @@ import {
   ARGON2_MEM_LIMIT,
 } from '../../shared/constants';
 import { VAULT_SCHEMA } from './schema';
+import { runMigrations } from './migrations';
 import { readContent, type VaultContent } from './content-digest';
 import { parseRecord, type SyncRecord, type VaultFileInfo } from '../sync/sync-record';
 import type { SyncHistoryEvent } from '../../shared/types';
@@ -67,35 +68,6 @@ function dbExec(db: Database, sql: string): Promise<void> {
       else resolve();
     });
   });
-}
-
-/**
- * Run lightweight schema migrations for vaults created before new columns
- * were introduced. Each migration is idempotent — we detect the column/table
- * state via PRAGMA table_info and only apply changes when missing.
- */
-async function runMigrations(db: Database): Promise<void> {
-  // Fetch existing hosts columns
-  const hostCols = await new Promise<Array<{ name: string }>>((resolve, reject) => {
-    db.all(`PRAGMA table_info(hosts)`, [], (err: Error | null, rows: unknown) => {
-      if (err) reject(err);
-      else resolve((rows as Array<{ name: string }>) ?? []);
-    });
-  });
-  const hostColNames = new Set(hostCols.map((c) => c.name));
-
-  // Migration: add hosts.key_id (references ssh_keys(id))
-  if (!hostColNames.has('key_id')) {
-    await new Promise<void>((resolve, reject) => {
-      db.run(
-        `ALTER TABLE hosts ADD COLUMN key_id TEXT REFERENCES ssh_keys(id)`,
-        (err: Error | null) => {
-          if (err) reject(err);
-          else resolve();
-        },
-      );
-    });
-  }
 }
 
 function openDatabase(filePath: string): Promise<Database> {
