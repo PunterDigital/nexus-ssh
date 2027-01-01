@@ -80,6 +80,9 @@ async function connect(): Promise<void> {
     .catch(() => {});
   await expect.poll(() => server.openConnections(), { timeout: 30_000 }).toBe(1);
   await expect(tabs()).toHaveCount(1);
+  // The tab and the connection are there before the login is done, and a lock closes a connection
+  // that is still opening (#8331). The terminal comes once it is open (#9210).
+  await expect(page.locator('[data-terminal-view="shown"] .xterm')).toBeVisible({ timeout: 30_000 });
 }
 
 async function lock(): Promise<void> {
