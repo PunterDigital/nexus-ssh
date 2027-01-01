@@ -15,7 +15,7 @@ import type { NexusTheme } from '../../../shared/types';
 import { BUNDLED_THEMES } from '../../styles/themes';
 import { useUIStore } from '../../stores/ui-store';
 import { useUpdateStore } from '../../stores/update-store';
-import { Button, Card, Input, RadioGroup, Select, Switch, cx, type RadioOption } from '../ui';
+import { Button, Card, Checkbox, Input, RadioGroup, Select, Switch, cx, type RadioOption } from '../ui';
 import { NexusLogo } from '../vault/LockLayout';
 import { PinUnlockControls } from '../vault/PinSetupDialog';
 import { ThemeCard } from './ThemeCard';
@@ -33,6 +33,11 @@ import {
   UPDATE_AUTO_INSTALL_SETTING,
   UPDATE_CHECK_SETTING,
 } from '../../../shared/constants';
+import {
+  SECURITY_TIMEOUTS,
+  timeoutFromText,
+  type SecurityTimeout,
+} from '../../../shared/security-timeouts';
 import { Icon } from './Icon';
 
 // ============================================================
@@ -317,31 +322,31 @@ export const SettingsPanel: React.FC = () => {
               <SettingsGroup title="Security">
                 <SettingRow
                   label="Auto-lock timeout"
-                  description="Lock the vault after this much inactivity. 0 turns it off."
+                  description="Lock the vault after this much inactivity (1–1,440 minutes)."
                 >
                   {(ids) => (
-                    <NumberInput
+                    <TimeoutControl
                       ids={ids}
+                      setting="autoLockTimeout"
                       unit="min"
-                      min={0}
+                      neverLabel="Never lock by itself"
                       value={settings.autoLockTimeout}
-                      onChange={(text) => updateSetting('autoLockTimeout', Math.max(0, parseInt(text) || 0))}
+                      onSave={(v) => updateSetting('autoLockTimeout', v)}
                     />
                   )}
                 </SettingRow>
                 <SettingRow
                   label="Clipboard clear timeout"
-                  description="Clear copied passwords from the clipboard after this long. 0 turns it off."
+                  description="Clear copied passwords from the clipboard after this long (1–3,600 seconds)."
                 >
                   {(ids) => (
-                    <NumberInput
+                    <TimeoutControl
                       ids={ids}
+                      setting="clipboardClearTimeout"
                       unit="sec"
-                      min={0}
+                      neverLabel="Never clear the clipboard"
                       value={settings.clipboardClearTimeout}
-                      onChange={(text) =>
-                        updateSetting('clipboardClearTimeout', Math.max(0, parseInt(text) || 0))
-                      }
+                      onSave={(v) => updateSetting('clipboardClearTimeout', v)}
                     />
                   )}
                 </SettingRow>
@@ -682,6 +687,71 @@ function SettingRow({
   );
 }
 
+/**
+ * A security timeout (#7459): saved when the field is left or on Enter, never while typing.
+ * "Never" is its own checkbox.
+ */
+function TimeoutControl({
+  ids,
+  setting,
+  unit,
+  neverLabel,
+  value,
+  onSave,
+}: {
+  ids: ControlIds;
+  setting: SecurityTimeout;
+  unit: string;
+  neverLabel: string;
+  value: number;
+  onSave: (value: number) => void;
+}) {
+  const never = value === 0;
+  // The text while it is being edited; null shows the saved value.
+  const [draft, setDraft] = useState<string | null>(null);
+  // What unticking "Never" goes back to.
+  const lastValue = useRef<number>(SECURITY_TIMEOUTS[setting].fallback);
+  useEffect(() => {
+    if (value > 0) lastValue.current = value;
+  }, [value]);
+
+  const save = () => {
+    if (draft === null) return;
+    const next = timeoutFromText(setting, draft);
+    setDraft(null);
+    if (next !== null && next !== value) onSave(next);
+  };
+
+  return (
+    <div className="flex flex-col items-start gap-2 @md:items-end">
+      <div className="flex items-center gap-2">
+        <NumberInput
+          ids={ids}
+          unit={unit}
+          min={SECURITY_TIMEOUTS[setting].min}
+          max={SECURITY_TIMEOUTS[setting].max}
+          disabled={never}
+          value={draft ?? (never ? '' : value)}
+          onChange={setDraft}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save();
+          }}
+        />
+      </div>
+      <Checkbox
+        label="Never"
+        aria-label={neverLabel}
+        checked={never}
+        onChange={(e) => {
+          setDraft(null);
+          onSave(e.target.checked ? 0 : lastValue.current);
+        }}
+      />
+    </div>
+  );
+}
+
 /** A number field with an optional unit after it (the unit is read out with the description). */
 function NumberInput({
   ids,
@@ -695,11 +765,14 @@ function NumberInput({
   unit?: string;
   /** Room for six digits (scrollback). */
   wide?: boolean;
-  value: number;
+  value: number | string;
   onChange: (text: string) => void;
   min?: number;
   max?: number;
   step?: number;
+  disabled?: boolean;
+  onBlur?: () => void;
+  onKeyDown?: (e: React.KeyboardEvent) => void;
 }) {
   const unitId = `${ids.id}-unit`;
   const describedBy = [ids.describedBy, unit && unitId].filter(Boolean).join(' ') || undefined;

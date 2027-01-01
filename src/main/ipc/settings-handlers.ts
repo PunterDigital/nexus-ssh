@@ -5,6 +5,7 @@
 
 import { ipcMain, BrowserWindow } from 'electron';
 import { IPC } from '../../shared/constants';
+import { isSecurityTimeout, isValidTimeout, SECURITY_TIMEOUTS } from '../../shared/security-timeouts';
 import { vaultEngine } from '../vault/index';
 import { securityManager } from '../security';
 import type { NexusSettings } from '../../shared/types';
@@ -127,8 +128,6 @@ async function applySecuritySettings(): Promise<void> {
   );
 }
 
-const SECURITY_SETTING_KEYS = new Set(['autoLockTimeout', 'clipboardClearTimeout']);
-
 function notifyRenderer(key: string, value: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
@@ -161,8 +160,12 @@ export function registerSettingsHandlers(): void {
   // ── SETTINGS_SET ────────────────────────────────────────────
   ipcMain.handle(IPC.SETTINGS_SET, async (_event, key: string, value: unknown) => {
     try {
+      if (isSecurityTimeout(key) && !isValidTimeout(key, value)) {
+        const { min, max } = SECURITY_TIMEOUTS[key];
+        throw new Error(`Choose a whole number from ${min} to ${max}, or "Never"`);
+      }
       await setSetting(key, value);
-      if (SECURITY_SETTING_KEYS.has(key)) await applySecuritySettings();
+      if (isSecurityTimeout(key)) await applySecuritySettings();
       notifyRenderer(key, value);
       return ok(null);
     } catch (err: unknown) {
@@ -188,7 +191,7 @@ export function registerSettingsHandlers(): void {
         throw new Error(`Unknown setting: ${key}`);
       }
       await setSetting(key, defaultValue);
-      if (SECURITY_SETTING_KEYS.has(key)) await applySecuritySettings();
+      if (isSecurityTimeout(key)) await applySecuritySettings();
       notifyRenderer(key, defaultValue);
       return ok(defaultValue);
     } catch (err: unknown) {

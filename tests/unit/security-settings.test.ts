@@ -38,6 +38,7 @@ vi.mock('../../src/main/ssh', () => ({ sshManager: { destroyAll: vi.fn() } }));
 vi.mock('../../src/main/sftp', () => ({ sftpManager: { destroyAll: vi.fn() } }));
 
 const { IPC } = await import('../../src/shared/constants');
+const { timeoutFromText } = await import('../../src/shared/security-timeouts');
 const { securityManager } = await import('../../src/main/security');
 const { registerSettingsHandlers } = await import('../../src/main/ipc/settings-handlers');
 registerSettingsHandlers();
@@ -81,6 +82,24 @@ describe('vault security settings reach the security manager', () => {
     meta.set('setting:autoLockTimeout', '1');
     await handlers.get(IPC.SETTINGS_RESET)!({}, 'autoLockTimeout');
     expect(setAutoLock).toHaveBeenLastCalledWith(15);
+  });
+
+  it('refuses a timeout that is not a whole number in its range, and keeps the saved one', async () => {
+    meta.set('setting:autoLockTimeout', '5');
+    for (const value of [-1, 1.5, 1441, NaN, '', '10', null, undefined, true]) {
+      const res = await handlers.get(IPC.SETTINGS_SET)!({}, 'autoLockTimeout', value);
+      expect(res.success, String(value)).toBe(false);
+    }
+    expect((await handlers.get(IPC.SETTINGS_SET)!({}, 'clipboardClearTimeout', 3601)).success).toBe(false);
+    expect(meta.get('setting:autoLockTimeout')).toBe('5');
+    expect(setAutoLock).not.toHaveBeenCalled();
+  });
+
+  it('reads a typed timeout: empty, 0 and junk say nothing, too much is the most allowed', () => {
+    const read = (text: string) => timeoutFromText('autoLockTimeout', text);
+    for (const text of ['', ' ', '0', '-5', '1.5', 'abc']) expect(read(text), text).toBeNull();
+    expect(read('7')).toBe(7);
+    expect(read('99999')).toBe(1440);
   });
 
   it('ignores unrelated settings', async () => {
