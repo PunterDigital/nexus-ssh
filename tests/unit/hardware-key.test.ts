@@ -217,21 +217,21 @@ describe('hardware-key store', () => {
   it('says in plain words that a record can no longer be read, and keeps it', async () => {
     const vault = path.join(fake.userData, 'Work.db');
     const file = path.join(getStoreDir(), `${recordId(vault)}.hwkey`);
-    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'none', passwordless: false });
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'none', passwordless: false, shared: false });
     await setup(recordId(vault));
-    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'ready', passwordless: true });
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'ready', passwordless: true, shared: false });
 
     writeFileSync(file, 'lost:x');
     await expect(hardwareKeyManager.unwrapDbKey(recordId(vault), Buffer.from(prf))).rejects.toThrow(
       "Nexus can't read this vault's hardware key data",
     );
     const problem = expect.stringContaining('Nothing was deleted');
-    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'unreadable', passwordless: true, problem });
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'unreadable', passwordless: true, shared: false, problem });
     writeFileSync(`${vault}.salt`, 'salt');
-    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'unreadable', passwordless: false, problem });
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'unreadable', passwordless: false, shared: false, problem });
     // A record of another vault without a password doesn't take this one's password field away.
     await setup(recordId(vault));
-    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'ready', passwordless: false });
+    await expect(hardwareKeyManager.status(vault)).resolves.toEqual({ state: 'ready', passwordless: false, shared: false });
     writeFileSync(file, 'lost:x');
     expect(readFileSync(file, 'utf8')).toBe('lost:x');
   });
@@ -326,6 +326,7 @@ describe('hardware-key records by vault path (#5902)', () => {
 
     // Removing B's key leaves A's.
     mkdirSync(vaultsB());
+    writeFileSync(workB, Buffer.alloc(32, 2));
     writeFileSync(`${workB}.salt`, 'salt');
     await hardwareKeyManager.removeForVault(workB);
     expect(await hardwareKeyManager.findRecord(workB)).toBeNull(); // not the lone record elsewhere
@@ -372,6 +373,25 @@ describe('hardware-key records by vault path (#5902)', () => {
     expect(existsSync(storeFile(recordId(work)))).toBe(false);
   });
 
+  it('a new vault with a password is not offered the key of another one, a moved vault is (#9141)', async () => {
+    const work = path.join(vaultsA(), 'Work.db');
+    mkdirSync(vaultsA());
+    writeFileSync(work, Buffer.alloc(32, 1));
+    writeFileSync(`${work}.salt`, 'salt');
+    await setupFor(path.join(vaultsB(), 'Work.db'), dbKey, prf, 'cred-b');
+
+    // Not known to be new: it may have been moved here, so it is offered, and marked as shared.
+    await expect(hardwareKeyManager.status(work)).resolves.toEqual({ state: 'ready', passwordless: false, shared: true });
+    await hardwareKeyManager.noteOwnOnly(work);
+    expect(await hardwareKeyManager.findRecord(work)).toBeNull();
+    await setup('Work');
+    expect(await hardwareKeyManager.findRecord(work)).toBeNull();
+
+    // Another vault's file in its place: its key is offered, whatever was noted before.
+    writeFileSync(work, Buffer.alloc(32, 7));
+    expect(await hardwareKeyManager.findRecord(work)).toBe('Work');
+  });
+
   it('removing a key keeps an old record with the same data (#9140)', async () => {
     const work = path.join(vaultsA(), 'Work.db');
     await setup('Work');
@@ -405,13 +425,16 @@ describe('hardware-key records by vault path (#5902)', () => {
     const workA = path.join(vaultsA(), 'Work.db');
     const workB = path.join(vaultsB(), 'Work.db');
     for (const dir of [vaultsA(), vaultsB()]) mkdirSync(dir);
-    for (const vault of [workA, workB]) writeFileSync(`${vault}.salt`, 'salt');
+    for (const vault of [workA, workB]) {
+      writeFileSync(vault, Buffer.alloc(32, vault === workA ? 1 : 2));
+      writeFileSync(`${vault}.salt`, 'salt');
+    }
     await setup('Work');
     const bytes = readFileSync(storeFile('Work'));
 
     await hardwareKeyManager.removeForVault(workA);
     expect(await hardwareKeyManager.findRecord(workA)).toBeNull();
-    await expect(hardwareKeyManager.status(workA)).resolves.toEqual({ state: 'none', passwordless: false });
+    await expect(hardwareKeyManager.status(workA)).resolves.toEqual({ state: 'none', passwordless: false, shared: false });
     expect(await hardwareKeyManager.findRecord(workB)).toBe('Work');
     expect(readFileSync(storeFile('Work'))).toEqual(bytes);
 

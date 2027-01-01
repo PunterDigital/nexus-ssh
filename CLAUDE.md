@@ -422,8 +422,10 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
   the vault's own files: `<name>.hwkey` stays for another vault of that name, and a renamed vault that unlocked with
   a shared record gets its own copy (#9140).
   Removing a key (Settings, or a password change without a touch) deletes only the vault's own record and leaves
-  `<own name>.own-only`, so the vault no longer finds a shared one (#9105). It is ignored without a `.salt`: then a
-  record is the only way in.
+  `<own name>.own-only`, so the vault no longer finds a shared one (#9105). A new vault with a master password gets
+  that file too (#9141). It holds the first 16 bytes of the `.db` (SQLCipher's salt) and counts for that file only, and
+  not without a `.salt`: then a record is the only way in. A vault from before has no such file and can't be told from
+  a moved one, so a shared record is still offered there, with a note (`status().shared`).
   `tests/e2e/hardware-key-records.spec.ts` covers two same-named vaults and the migration on a
   copied profile. Test profiles can set `NEXUS_TRASH_DIR` to move them
   into a folder instead of the real Recycle Bin. Sync settings live inside the `.db`.

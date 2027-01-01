@@ -179,6 +179,18 @@ export interface SetupHardwareKeyOptions {
   userVerification?: HardwareKeyUserVerification;
 }
 
+/** The first 16 bytes of a vault's file. */
+async function fileMark(vaultPath: string): Promise<string> {
+  const handle = await fs.promises.open(vaultPath, 'r');
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(16), 0, 16, 0);
+    if (bytesRead !== 16) throw new Error('The vault file is empty.');
+    return buffer.toString('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
 class HardwareKeyManager {
   /**
    * Throws when a record can't be stored safely. For a passwordless vault the record is the only
@@ -341,8 +353,26 @@ class HardwareKeyManager {
     const found = recordCandidates(vaultPath, files)[0] ?? null;
     if (found === null || found === recordId(vaultPath)) return found;
     // Without a master password a record is the only way in, so then every one is offered.
-    const skip = files.includes(ownOnlyFileName(vaultPath)) && this.hasPassword(vaultPath);
-    return skip ? null : found;
+    return this.hasPassword(vaultPath) && (await this.isOwnOnly(vaultPath)) ? null : found;
+  }
+
+  /**
+   * Remember that no record but its own can be for this vault: it was just made with a master
+   * password, or its key was removed. Kept for this very file, by its first bytes (a random salt
+   * that SQLCipher never changes), so another vault moved to the same path still finds its key.
+   */
+  async noteOwnOnly(vaultPath: string): Promise<void> {
+    ensureDir();
+    await fs.promises.writeFile(path.join(getStoreDir(), ownOnlyFileName(vaultPath)), await fileMark(vaultPath));
+  }
+
+  private async isOwnOnly(vaultPath: string): Promise<boolean> {
+    try {
+      const noted = await fs.promises.readFile(path.join(getStoreDir(), ownOnlyFileName(vaultPath)), 'utf8');
+      return noted === (await fileMark(vaultPath));
+    } catch {
+      return false;
+    }
   }
 
   /** A vault without a salt has no master password: it opens with the hardware key only. */
@@ -353,14 +383,15 @@ class HardwareKeyManager {
   /** What the lock screen and Settings need to know. Never throws for a record that can't be read. */
   async status(vaultPath: string): Promise<HardwareKeyStatus> {
     const id = await this.findRecord(vaultPath);
-    if (!id) return { state: 'none', passwordless: false };
+    if (!id) return { state: 'none', passwordless: false, shared: false };
+    const shared = id !== recordId(vaultPath);
     // Not from the record: a shared one can be of another vault, and some can't be read.
     const passwordless = !this.hasPassword(vaultPath);
     try {
       if (!(await this.getCredentialInfo(id))) throw new Error('Stored hardware-key data is corrupted.');
-      return { state: 'ready', passwordless };
+      return { state: 'ready', passwordless, shared };
     } catch (err) {
-      return { state: 'unreadable', passwordless, problem: err instanceof Error ? err.message : String(err) };
+      return { state: 'unreadable', passwordless, shared, problem: err instanceof Error ? err.message : String(err) };
     }
   }
 
@@ -397,7 +428,9 @@ class HardwareKeyManager {
    */
   async beforeRename(vaultPath: string): Promise<(renamed: string) => Promise<void>> {
     const found = await this.findRecord(vaultPath);
-    if (found === null || found === recordId(vaultPath)) return async () => {};
+    if (found === recordId(vaultPath)) return async () => {};
+    // No key under this name, so a record that happens to have the new one isn't for it (#9141).
+    if (found === null) return (renamed) => this.noteOwnOnly(renamed).catch(() => {});
     const data = await fs.promises.readFile(getFilePath(found));
     return (renamed) => writeAtomic(getFilePath(recordId(renamed)), data);
   }
@@ -409,8 +442,7 @@ class HardwareKeyManager {
    */
   async removeForVault(vaultPath: string): Promise<void> {
     const own = recordId(vaultPath);
-    ensureDir();
-    const noted = fs.promises.writeFile(path.join(getStoreDir(), ownOnlyFileName(vaultPath)), '');
+    const noted = this.noteOwnOnly(vaultPath);
     if (!this.isSetup(own)) return noted;
     await noted.catch(() => {}); // the own record goes either way
     deleteEncrypted(own);

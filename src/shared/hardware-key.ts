@@ -18,6 +18,8 @@ export interface HardwareKeyStatus {
   state: 'none' | 'ready' | 'unreadable';
   /** The vault has no master password: the key is the only way in. */
   passwordless: boolean;
+  /** Found under the name only: it may be for another vault with the same name (#9141). */
+  shared: boolean;
   /** Why it can't be read. */
   problem?: string;
 }

@@ -35,7 +35,7 @@ test('hardware key: Windows lost the key that protects its data', async () => {
   const localState = path.join(userDataDir, 'Local State');
   const store = path.join(userDataDir, 'hwkey-store');
   const records = () =>
-    Object.fromEntries(readdirSync(store).sort().map((f) => [f, readFileSync(path.join(store, f)).toString('hex')]));
+    Object.fromEntries(readdirSync(store).filter((f) => f.endsWith('.hwkey')).sort().map((f) => [f, readFileSync(path.join(store, f)).toString('hex')]));
   const savedKey = () => JSON.parse(readFileSync(localState, 'utf8')).os_crypt.encrypted_key as string;
 
   let page = await launch();

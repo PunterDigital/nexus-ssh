@@ -17,8 +17,9 @@
 // has unlocked the vault once, and the old file is deleted only after
 // the copy has unlocked it too (hardware-key/index.ts).
 //
-// A record found by 2 or 3 may belong to another vault. Once it is known not to open this one,
-// an empty `<file name>.<hash of its folder>.own-only` file says to look for 1 only (#9105).
+// A record found by 2 or 3 may belong to another vault. When it is known not to open this one
+// (its key was removed, or it was made with a master password), the file
+// `<file name>.<hash of its folder>.own-only` says to look for 1 only (#9105, #9141).
 //
 // No Electron imports: unit-tested, and used by vault/manage.ts.
 // ============================================================

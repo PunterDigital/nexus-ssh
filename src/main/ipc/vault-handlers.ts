@@ -136,6 +136,9 @@ export function registerVaultHandlers(): void {
       const crud = require('../vault/crud');
       await crud.createVault({ name: name ?? 'Default', description: null });
 
+      // It has no hardware key, so one of another vault with this name isn't offered (#9141).
+      await hardwareKeyManager.noteOwnOnly(vaultPath).catch(() => {});
+
       return ok(vaultPath);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

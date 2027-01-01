@@ -53,6 +53,8 @@ export function LockScreen(): React.ReactElement {
   const [hwKeyPasswordless, setHwKeyPasswordless] = useState(false);
   /** There is hardware-key data for this vault, but it can't be read (#9028). */
   const [hwKeyProblem, setHwKeyProblem] = useState<string | null>(null);
+  /** The key may be for another vault with this name (#9141). */
+  const [hwKeyShared, setHwKeyShared] = useState(false);
   // Vault picker actions (#2646)
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -141,6 +143,7 @@ export function LockScreen(): React.ReactElement {
         setHwKeyAvailable(key.state === 'ready');
         setHwKeyPasswordless(key.passwordless);
         setHwKeyProblem(key.problem ?? null);
+        setHwKeyShared(key.shared);
       })
       .catch(() => {});
     return () => {
@@ -546,6 +549,12 @@ export function LockScreen(): React.ReactElement {
               >
                 Use Hardware Key Instead
               </Button>
+            )}
+            {hwKeyAvailable && hwKeyShared && (
+              <p className="text-body-sm text-fg-muted">
+                This key was added in another folder or an older version of Nexus. If it doesn&apos;t open this
+                vault, it belongs to another vault with the same name.
+              </p>
             )}
             {hwKeyProblem && (
               <p className="text-body-sm text-fg-muted">

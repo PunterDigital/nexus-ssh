@@ -249,6 +249,15 @@ describe('renameVault', () => {
     expect(existsSync(path.join(hwDir(), from))).toBe(true);
   });
 
+  it('a vault without a key is not offered one that has its new name (#9141)', async () => {
+    const db = makeVault('Work');
+    writeFileSync(db, 'the file of this vault');
+    writeFileSync(path.join(hwDir(), 'Office.hwkey'), 'old:Office elsewhere');
+    const renamed = await renameVault(db, 'Office', ctx);
+    expect(await hardwareKeyManager.findRecord(renamed)).toBeNull();
+    expect(existsSync(path.join(hwDir(), 'Office.hwkey'))).toBe(true);
+  });
+
   it('a rename that fails leaves the records as they were', async () => {
     const db = makeVault('Work', { salt: false, legacyHwkey: true });
     ctx.sideStores.push({

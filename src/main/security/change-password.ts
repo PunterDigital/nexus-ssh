@@ -181,8 +181,7 @@ async function updateHardwareKey(
   prfOutput: Buffer,
   dbKey: Buffer,
 ): Promise<PasswordChangeResult['hardwareKey']> {
-  if (!recordId) return 'none';
-  let kept: PasswordChangeResult['hardwareKey'] = 'off';
+  let kept: PasswordChangeResult['hardwareKey'] = recordId ? 'off' : 'none';
   if (credential) {
     try {
       const vaultId = hardwareKey.ownRecordId(vaultPath);

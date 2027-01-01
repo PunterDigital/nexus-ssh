@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { removeDirs } from '../fixtures/temp-dirs';
@@ -39,6 +39,7 @@ async function launch(userDataDir: string): Promise<Page> {
       NEXUS_USE_BUILT_RENDERER: '1',
       NEXUS_USER_DATA_DIR: userDataDir,
       NEXUS_DISABLE_IDLE_LOCK: '1',
+      NEXUS_TRASH_DIR: path.join(userDataDir, 'trash'),
     },
   });
   const page = await app.firstWindow();
@@ -181,4 +182,51 @@ test('a v0.6.0 hardware-key record migrates on unlock, on a copy of the profile'
   // The original profile was never touched.
   expect(store(original)).toEqual(['Legacy.hwkey']);
   expect(readFileSync(path.join(original, 'hwkey-store', 'Legacy.hwkey'))).toEqual(legacyBytes);
+});
+
+// #9140, #9141: a key-only vault in another folder that still has its v0.6.0 record, and a vault
+// with a master password and the same name in the vaults folder.
+test('a vault of the same name neither gets nor takes another vault\'s hardware key', async () => {
+  test.setTimeout(180_000);
+  const password = 'e2e-Same-Name-Password-41!';
+  const userDataDir = tempDir('nexus-e2e-hwkey-same-');
+  const hwkeys = path.join(userDataDir, 'hwkey-store');
+  const otherFolder = path.join(userDataDir, 'other vaults');
+  mkdirSync(otherFolder);
+  let page = await launch(userDataDir);
+  const made = await page.evaluate(
+    ([prfOutput, cred]) => window.nexus.hardwareKey.createPasswordless({ name: 'Work', prfOutput, ...cred }),
+    [PRF_A, credential('cred-a')] as const,
+  );
+  await close();
+  const keyOnly = path.join(otherFolder, 'Work.db');
+  renameSync(made, keyOnly);
+  renameSync(path.join(hwkeys, store(userDataDir)[0]), path.join(hwkeys, 'Work.hwkey'));
+
+  // A new vault: the other one's key isn't offered.
+  page = await launch(userDataDir);
+  const work = await page.evaluate((p) => window.nexus.vault.create(p, 'Work'), password);
+  expect(work).toBe(made);
+  const marker = store(userDataDir).find((f) => f.endsWith('.own-only'))!;
+  await close();
+  page = await launch(userDataDir);
+  const withKey = page.getByRole('button', { name: 'Use Hardware Key Instead' });
+  await expect(page.getByPlaceholder('Master password')).toBeVisible();
+  expect((await page.evaluate((p) => window.nexus.hardwareKey.status(p), work)).state).toBe('none');
+  await expect(withKey).toHaveCount(0);
+  await close();
+
+  // A vault from before has no such note: the key is offered, with a word about whose it may be.
+  rmSync(path.join(hwkeys, marker));
+  page = await launch(userDataDir);
+  await expect(page.getByRole('button', { name: 'Use Hardware Key Instead' })).toBeVisible();
+  await expect(page.getByText('it belongs to another vault with the same name')).toBeVisible();
+
+  // Renaming and deleting it leave the other vault's record, which still opens that vault.
+  const renamed = await page.evaluate((p) => window.nexus.vault.rename(p, 'Office'), work);
+  expect(store(userDataDir)).toContain('Work.hwkey');
+  await page.evaluate((p) => window.nexus.vault.delete(p), renamed);
+  expect(store(userDataDir)).toEqual(['Work.hwkey']);
+  expect(await unlock(page, keyOnly, PRF_A)).toBe('unlocked');
+  expect(await page.evaluate(() => window.nexus.vault.current())).toBe(keyOnly);
 });
