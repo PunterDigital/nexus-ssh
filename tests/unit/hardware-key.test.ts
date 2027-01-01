@@ -46,6 +46,7 @@ import {
   folderHash,
   isPathRecordFor,
   legacyRecordId,
+  ownOnlyFileName,
   recordCandidates,
   recordFileNames,
   recordId,
@@ -324,10 +325,12 @@ describe('hardware-key records by vault path (#5902)', () => {
     await expect(hardwareKeyManager.unwrapDbKey(idA!, prfB)).rejects.toThrow();
 
     // Removing B's key leaves A's.
-    await hardwareKeyManager.removeForVault(workB, idB!);
-    expect(await hardwareKeyManager.findRecord(workB)).toBe(recordId(workA)); // lone record elsewhere
+    mkdirSync(vaultsB());
+    writeFileSync(`${workB}.salt`, 'salt');
+    await hardwareKeyManager.removeForVault(workB);
+    expect(await hardwareKeyManager.findRecord(workB)).toBeNull(); // not the lone record elsewhere
     expect(await hardwareKeyManager.findRecord(workA)).toBe(recordId(workA));
-    expect(readdirSync(getStoreDir())).toEqual([`${recordId(workA)}.hwkey`]);
+    expect(readdirSync(getStoreDir()).sort()).toEqual([`${recordId(workA)}.hwkey`, ownOnlyFileName(workB)].sort());
   });
 
   it('migrates a v0.6.0 record on unlock and drops the old one only after the new one has unlocked', async () => {
@@ -364,7 +367,7 @@ describe('hardware-key records by vault path (#5902)', () => {
     expect(id).toBe(recordId(work));
     await hardwareKeyManager.settleAfterUnlock(work, id!);
     expect(existsSync(storeFile('Work'))).toBe(true);
-    await hardwareKeyManager.removeForVault(work, id!);
+    await hardwareKeyManager.removeForVault(work);
     expect(existsSync(storeFile('Work'))).toBe(true);
     expect(existsSync(storeFile(recordId(work)))).toBe(false);
   });
@@ -389,10 +392,35 @@ describe('hardware-key records by vault path (#5902)', () => {
     expect(await hardwareKeyManager.unwrapDbKey(recordId(newPath), Buffer.from(prf))).toEqual(dbKey);
   });
 
-  it('removing the key of an un-migrated vault deletes its old record', async () => {
-    const work = path.join(vaultsA(), 'Work.db');
+  it('two vaults of one name and one v0.6.0 record: removing it from one leaves it to the other (#9105)', async () => {
+    const workA = path.join(vaultsA(), 'Work.db');
+    const workB = path.join(vaultsB(), 'Work.db');
+    for (const dir of [vaultsA(), vaultsB()]) mkdirSync(dir);
+    for (const vault of [workA, workB]) writeFileSync(`${vault}.salt`, 'salt');
     await setup('Work');
-    await hardwareKeyManager.removeForVault(work, 'Work');
-    expect(await hardwareKeyManager.findRecord(work)).toBeNull();
+    const bytes = readFileSync(storeFile('Work'));
+
+    await hardwareKeyManager.removeForVault(workA);
+    expect(await hardwareKeyManager.findRecord(workA)).toBeNull();
+    await expect(hardwareKeyManager.status(workA)).resolves.toEqual({ state: 'none', passwordless: false });
+    expect(await hardwareKeyManager.findRecord(workB)).toBe('Work');
+    expect(readFileSync(storeFile('Work'))).toEqual(bytes);
+
+    // B moves to its own record. A still looks at neither.
+    await hardwareKeyManager.settleAfterUnlock(workB, 'Work');
+    await hardwareKeyManager.settleAfterUnlock(workB, recordId(workB));
+    expect(existsSync(storeFile('Work'))).toBe(false);
+    expect(await hardwareKeyManager.findRecord(workA)).toBeNull();
+
+    // A new key for A works as usual, and goes again without touching B's.
+    await setupFor(workA, dbKey, prf, 'cred-new');
+    expect(await hardwareKeyManager.findRecord(workA)).toBe(recordId(workA));
+    await hardwareKeyManager.removeForVault(workA);
+    expect(await hardwareKeyManager.findRecord(workA)).toBeNull();
+    expect(await hardwareKeyManager.findRecord(workB)).toBe(recordId(workB));
+
+    // Without a master password a record would be the only way in, so it is never hidden.
+    rmSync(`${workA}.salt`);
+    expect(await hardwareKeyManager.findRecord(workA)).toBe(recordId(workB));
   });
 });

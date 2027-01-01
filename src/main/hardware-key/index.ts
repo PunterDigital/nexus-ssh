@@ -25,7 +25,7 @@ import * as path from 'path';
 const sodium = require('libsodium-wrappers-sumo');
 import * as kdf from '../kdf';
 import { waitForSavedOsKey } from './os-key';
-import { HWKEY_EXTENSION, legacyRecordId, recordCandidates, recordId } from './record-names';
+import { HWKEY_EXTENSION, legacyRecordId, ownOnlyFileName, recordCandidates, recordId } from './record-names';
 import { VAULT_SALT_EXTENSION } from '../../shared/constants';
 import {
   normalizeUserVerification,
@@ -329,6 +329,7 @@ class HardwareKeyManager {
   /**
    * The record that unlocks this vault: its own path-named one, else the v0.6.0 file-name one,
    * else the only path-named one for this file name in another folder. Null when there is none.
+   * A vault with a master password whose key was removed looks for its own record only (#9105).
    */
   async findRecord(vaultPath: string): Promise<string | null> {
     let files: string[];
@@ -337,7 +338,11 @@ class HardwareKeyManager {
     } catch {
       return null;
     }
-    return recordCandidates(vaultPath, files)[0] ?? null;
+    const found = recordCandidates(vaultPath, files)[0] ?? null;
+    if (found === null || found === recordId(vaultPath)) return found;
+    // Without a master password a record is the only way in, so then every one is offered.
+    const skip = files.includes(ownOnlyFileName(vaultPath)) && this.hasPassword(vaultPath);
+    return skip ? null : found;
   }
 
   /** A vault without a salt has no master password: it opens with the hardware key only. */
@@ -387,16 +392,22 @@ class HardwareKeyManager {
   }
 
   /**
-   * Remove the hardware key from a vault: the record `findRecord` returns, plus the old
-   * file-name record when it holds the same data.
+   * Remove the hardware key from a vault with a master password: its own record, plus the old
+   * file-name record when it holds the same data. Any other record may be the only way into another
+   * vault of the same name, so it stays, and this vault no longer looks at it (#9105).
    */
-  async removeForVault(vaultPath: string, foundId: string): Promise<void> {
+  async removeForVault(vaultPath: string): Promise<void> {
+    const own = recordId(vaultPath);
     const legacy = legacyRecordId(vaultPath);
-    if (foundId !== legacy && fs.existsSync(getFilePath(legacy))) {
-      const [found, old] = await Promise.all([loadEncrypted(foundId), loadEncrypted(legacy)]);
-      if (found !== null && found === old) deleteEncrypted(legacy);
+    ensureDir();
+    const noted = fs.promises.writeFile(path.join(getStoreDir(), ownOnlyFileName(vaultPath)), '');
+    if (!this.isSetup(own)) return noted;
+    await noted.catch(() => {}); // the own record goes either way
+    if (this.isSetup(legacy)) {
+      const [ownData, old] = await Promise.all([own, legacy].map((id) => loadEncrypted(id).catch(() => null)));
+      if (ownData !== null && ownData === old) deleteEncrypted(legacy);
     }
-    deleteEncrypted(foundId);
+    deleteEncrypted(own);
   }
 }
 

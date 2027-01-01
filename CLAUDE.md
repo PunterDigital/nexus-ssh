@@ -416,6 +416,9 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
   once the own record unlocks, `<name>.hwkey` is deleted if it holds the same data. The migration
   never deletes another folder's record (a copy of the vault may be there). Rename never overwrites an
   existing `<new>.hwkey` (another vault's, possibly); delete trashes both names.
+  Removing a key (Settings, or a password change without a touch) deletes only the vault's own record and leaves
+  `<own name>.own-only`, so the vault no longer finds a shared one (#9105). It is ignored without a `.salt`: then a
+  record is the only way in.
   `tests/e2e/hardware-key-records.spec.ts` covers two same-named vaults and the migration on a
   copied profile. Test profiles can set `NEXUS_TRASH_DIR` to move them
   into a folder instead of the real Recycle Bin. Sync settings live inside the `.db`.

@@ -220,7 +220,7 @@ export function registerHardwareKeyHandlers(): void {
           'Cannot remove the hardware key from a passwordless vault — there would be no way left to unlock it. Set a master password first.',
         );
       }
-      await hardwareKeyManager.removeForVault(vaultPath, recordId);
+      await hardwareKeyManager.removeForVault(vaultPath);
       if (vaultEngine.getVaultPath() === vaultPath) await recordSecurityEvent('hardware_key_removed');
       return ok(null);
     } catch (err: unknown) {

@@ -14,7 +14,7 @@ import { sessionGuard } from '../security/session-guard';
 import { failedUnlocks, recordFailedUnlock, recordSecurityEvent } from '../security/events';
 import { testHooks } from '../test-hooks';
 import { getStoreDir as hardwareKeyStoreDir, hardwareKeyManager } from '../hardware-key/index';
-import { recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
+import { ownOnlyFileName, recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
 import { pinStore } from '../vault/pin-unlock';
 import { finishPasswordChange } from '../vault/password-change';
 import {
@@ -81,6 +81,7 @@ async function vaultFileContext(): Promise<VaultFileContext> {
           return [
             { name: own, trashStale: true },
             { name: legacy, trashStale: false },
+            { name: ownOnlyFileName(vaultPath), trashStale: true },
           ];
         },
       },

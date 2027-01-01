@@ -26,7 +26,8 @@ export interface ChangePasswordParts {
     /** Throws when a record can't be stored safely. */
     requireStorage(): Promise<void>;
     setup(options: SetupHardwareKeyOptions): Promise<void>;
-    removeForVault(vaultPath: string, recordId: string): Promise<void>;
+    /** Never deletes a record that another vault may use. */
+    removeForVault(vaultPath: string): Promise<void>;
   };
   clearPin(vaultPath: string): void;
   /** Run while no sync runs. */
@@ -180,19 +181,18 @@ async function updateHardwareKey(
   prfOutput: Buffer,
   dbKey: Buffer,
 ): Promise<PasswordChangeResult['hardwareKey']> {
-  const own = hardwareKey.ownRecordId(vaultPath);
   if (!recordId) return 'none';
   let kept: PasswordChangeResult['hardwareKey'] = 'off';
   if (credential) {
     try {
-      await hardwareKey.setup({ ...credential, vaultId: own, dbKey, prfOutput, passwordless: false });
+      const vaultId = hardwareKey.ownRecordId(vaultPath);
+      await hardwareKey.setup({ ...credential, vaultId, dbKey, prfOutput, passwordless: false });
       return 'on';
     } catch {
       kept = 'failed';
     }
   }
-  // A record under another name may be the only way into another vault of that name (#5902).
-  if (recordId === own) await hardwareKey.removeForVault(vaultPath, recordId).catch(() => {});
+  await hardwareKey.removeForVault(vaultPath).catch(() => {});
   return kept;
 }
 
@@ -207,8 +207,7 @@ export async function settleAfterPasswordUnlock(
 ): Promise<void> {
   const settled = await settlePasswordChange(vaultPath);
   if (!settled?.changedAt) return;
-  const own = hardwareKey.ownRecordId(vaultPath);
-  if ((await hardwareKey.findRecord(vaultPath)) !== own) return;
-  const made = await recordTime(own);
-  if (made && made < settled.changedAt) await hardwareKey.removeForVault(vaultPath, own);
+  const found = await hardwareKey.findRecord(vaultPath);
+  const made = found && (await recordTime(found));
+  if (made && made < settled.changedAt) await hardwareKey.removeForVault(vaultPath);
 }
