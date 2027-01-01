@@ -16,7 +16,10 @@ Design doc: `ssh-client-spec.md` (read the relevant section before changing a fe
   key at the first start, and also when Windows can't open the saved one (a password reset, a copied profile), and
   saves it ~10 s later. A key that was never saved leaves a record nobody can read. So adding a key waits for a changed
   key on disk or 15 s after the start, and hardware-key specs wait too. A new record is read back before it replaces
-  the old file. `hardwareKey.status` says `unreadable` for a record this PC can't read; nothing deletes it by itself. Electron prints
+  the old file. `hardwareKey.status` says `unreadable` for a record this PC can't read; nothing deletes it by itself.
+  When a record can't be read at the start, `old-os-keys.ts` copies the saved key to `hwkey-store/old-os-keys.json`
+  before Electron overwrites it (#9142, Shay's yes): as Windows protected it, never the bare key, never in a log or in
+  sync. A copy lists the records it is for (by hash) and is deleted with the last of them. Nothing reads it yet. Electron prints
   `(electron) '…' is deprecated` on the main process stderr: `hardware-key.spec.ts` fails on it.
   The WebAuthn ceremony needs a real key, so that spec hands main a fixed PRF output through
   `window.nexus.hardwareKey.*`. `window.nexus.vault.isUnlocked` has no handler: use `vault.current()`.
