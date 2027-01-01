@@ -35,7 +35,7 @@ const unlocked = (page: Page) =>
 
 async function openSecuritySettings(page: Page): Promise<void> {
   await page.getByTitle('Settings').click();
-  await expect(page.getByRole('heading', { name: 'Security' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible();
 }
 
 async function setUpPin(page: Page, pin: string): Promise<void> {

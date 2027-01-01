@@ -61,8 +61,9 @@ test('change password rekeys the vault: the new password opens it after a restar
   expect(await page2.evaluate(() => window.nexus.securityEvents.failedUnlocks())).toBe(0);
   await page2.getByTitle('Settings').click();
   const events = page2.getByRole('list', { name: 'Security events' });
-  await expect(events.getByRole('listitem').first()).toContainText('Failed unlock');
-  await expect(events).toContainText('Unlocked with the master password');
+  const items = events.getByRole('listitem'); // newest first
+  await expect(items.nth(0)).toContainText('Unlocked with the master password');
+  await expect(items.nth(1)).toContainText('Failed unlock');
   await expect(events).toContainText('Master password changed');
   await app2.close();
 });
