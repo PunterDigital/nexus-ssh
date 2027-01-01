@@ -196,8 +196,14 @@ describe('sync pull checks the download before replacing the vault', () => {
   it('refuses garbage and leaves the local vault as it was, open', async () => {
     writeFileSync(remoteDb(), 'not a vault at all');
     writeFileSync(remoteSalt(), 'x');
-    await expect(syncEngine.pull(dbPath)).rejects.toThrow(
+    const asked = await syncEngine.pull(dbPath);
+    expect(asked).toMatchObject({ outcome: 'question', question: { remote: 'unreadable', canEnterPassword: true } });
+    const { token } = (asked as { question: { token: string } }).question;
+    await expect(syncEngine.pull(dbPath, { answer: { token, keep: 'remote' } })).rejects.toThrow(
       /doesn't open with this vault's password.*not changed/
+    );
+    await expect(syncEngine.pull(dbPath, { answer: { token, keep: 'remote', password: 'any' } })).rejects.toThrow(
+      /doesn't open with that password.*not changed/
     );
     expect(localHosts()).toEqual(['local-host']);
     expect(readFileSync(dbPath + '.salt', 'utf8')).toBe('local-salt');
@@ -218,10 +224,17 @@ describe('sync pull checks the download before replacing the vault', () => {
     });
   }
 
-  it('refuses a vault encrypted with another password', async () => {
+  it('never takes a vault with another password by itself', async () => {
     writeVault(remoteDb(), { password: 'attacker', hosts: ['evil'] });
     writeFileSync(remoteSalt(), 'x');
-    await expect(syncEngine.pull(dbPath)).rejects.toThrow(/doesn't open/);
+    for (const request of ['pull', 'auto', 'launch'] as const) {
+      for (const policy of ['ask', 'keep_local', 'keep_remote'] as const) {
+        expect(await syncEngine.sync(request, dbPath, { policy })).toMatchObject({
+          outcome: 'question',
+          question: { remote: 'unreadable', canUseSynced: false },
+        });
+      }
+    }
     expect(localHosts()).toEqual(['local-host']);
   });
 

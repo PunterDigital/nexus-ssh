@@ -144,9 +144,12 @@ test('a pull refuses garbage and an older copy, and swaps in a genuine one with 
   // 1. Garbage in the sync location: refused, the vault keeps both hosts.
   writeFileSync(remoteFile('.db'), 'this is not a vault');
   await sync(page, 'Pull');
-  await expect(
-    page.getByRole('alert').filter({ hasText: "doesn't open with this vault's password" })
-  ).toBeVisible({
+  const question = page.getByRole('dialog', { name: 'Which version do you want to keep?' });
+  await expect(question).toContainText("doesn't open with this vault's password", { timeout: 30_000 });
+  await expect(question.getByRole('button', { name: 'Use the synced copy' })).toBeDisabled();
+  await question.getByLabel('New password from the other device', { exact: true }).fill('not a vault at all');
+  await question.getByRole('button', { name: 'Use the synced copy' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: "doesn't open with that password" })).toBeVisible({
     timeout: 30_000,
   });
   await openHosts(page);
@@ -174,14 +177,14 @@ test('a pull refuses garbage and an older copy, and swaps in a genuine one with 
   await expect(hostCard(page, 'Unsynced Host')).toBeVisible({ timeout: 30_000 });
 
   await sync(page, 'Pull');
-  const question = page.getByRole('dialog', { name: 'Which version do you want to keep?' });
-  await expect(question).toContainText('changes that were never pushed', { timeout: 30_000 });
-  await question.getByRole('button', { name: 'Cancel' }).click();
+  const changed = page.getByRole('dialog', { name: 'Which version do you want to keep?' });
+  await expect(changed).toContainText('changes that were never pushed', { timeout: 30_000 });
+  await changed.getByRole('button', { name: 'Cancel' }).click();
   await openHosts(page);
   await expect(hostCard(page, 'Unsynced Host')).toBeVisible();
 
   await sync(page, 'Pull');
-  await question.getByRole('button', { name: 'Use the synced copy' }).click();
+  await changed.getByRole('button', { name: 'Use the synced copy' }).click();
   await expect(
     page.getByRole('status').filter({ hasText: 'Sync pull completed' })
   ).toBeVisible({ timeout: 30_000 });

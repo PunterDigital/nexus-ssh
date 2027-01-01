@@ -23,6 +23,7 @@ import type {
   SyncBackendType,
   SyncHistoryEvent,
   SyncInterval,
+  SyncAnswer,
   SyncQuestion,
   SyncResult,
 } from '../../../shared/types';
@@ -152,6 +153,8 @@ export const SyncSettingsView: React.FC = () => {
   const [syncHistory, setSyncHistory] = useState<SyncHistoryEvent[]>([]);
   // Asked before a push or pull replaces changes (#7510).
   const [question, setQuestion] = useState<SyncQuestion | null>(null);
+  // Typed for the synced copy, kept only while there is a question about it (#7449).
+  const [syncedPassword, setSyncedPassword] = useState<string | undefined>();
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   // Track whether initial load is complete so we don't auto-save on mount
@@ -338,7 +341,7 @@ export const SyncSettingsView: React.FC = () => {
 
   const handleSyncNow = async (
     direction: 'push' | 'pull',
-    answer?: { token: string; keep: 'local' | 'remote' }
+    answer?: SyncAnswer
   ) => {
     setSyncing(true);
     setManualDirection(direction);
@@ -350,8 +353,10 @@ export const SyncSettingsView: React.FC = () => {
         await saveConfig();
       }
       const result = await window.nexus.sync[direction](answer);
-      if (result.outcome === 'question') setQuestion(result.question);
-      else addNotification(...syncedMessage(result, direction));
+      if (result.outcome === 'question') {
+        setQuestion(result.question);
+        setSyncedPassword(answer?.password);
+      } else addNotification(...syncedMessage(result, direction));
     } catch (err) {
       addNotification('error', `Sync ${direction} failed: ${(err as Error).message}`);
     } finally {
@@ -518,10 +523,18 @@ export const SyncSettingsView: React.FC = () => {
 
       <SyncQuestionDialog
         question={question}
-        onCancel={() => setQuestion(null)}
-        onKeep={(keep) => {
+        passwordChanged={syncedPassword !== undefined}
+        onCancel={() => {
           setQuestion(null);
-          if (question) void handleSyncNow(question.direction, { token: question.token, keep });
+          setSyncedPassword(undefined);
+        }}
+        onKeep={(keep, typed) => {
+          setQuestion(null);
+          setSyncedPassword(undefined);
+          if (!question) return;
+          // With a password, the synced copy is meant to come in, whichever button was used first.
+          const password = keep === 'remote' ? (typed ?? syncedPassword) : undefined;
+          void handleSyncNow(password ? 'pull' : question.direction, { token: question.token, keep, password });
         }}
       />
 

@@ -7,16 +7,25 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { IPC, VAULT_FILE_EXTENSION } from '../../shared/constants';
 import { vaultEngine } from '../vault/index';
-import { initSodium, deriveKey, generateSalt, zeroBuffer } from '../kdf';
 import { resolveVaultDir } from './fs-handlers';
 import { masterPasswordProblem } from '../../shared/password-strength';
 import { lockByUser } from '../security/lock-by-user';
 import { sessionGuard } from '../security/session-guard';
 import { failedUnlocks, recordFailedUnlock, recordSecurityEvent } from '../security/events';
 import { testHooks } from '../test-hooks';
-import { getStoreDir as hardwareKeyStoreDir } from '../hardware-key/index';
+import { getStoreDir as hardwareKeyStoreDir, hardwareKeyManager } from '../hardware-key/index';
 import { recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
 import { pinStore } from '../vault/pin-unlock';
+import { finishPasswordChange } from '../vault/password-change';
+import {
+  changeMasterPassword,
+  settleAfterPasswordUnlock,
+  type ChangePasswordParts,
+} from '../security/change-password';
+import { securityManager } from '../security/index';
+import { parseSyncConfig } from '../sync/config';
+import { syncEngine } from '../sync/engine';
+import * as vaultCrud from '../vault/crud';
 import {
   deleteVault,
   renameVault,
@@ -26,13 +35,6 @@ import {
 } from '../vault/manage';
 
 /** Wrap a handler result in a standardised envelope. */
-/** Write through a temp file and rename it over the target (one step on every OS). */
-async function writeFileAtomic(filePath: string, data: string): Promise<void> {
-  const tmp = `${filePath}.tmp-${process.pid}`;
-  await fs.writeFile(tmp, data, 'utf-8');
-  await fs.rename(tmp, filePath);
-}
-
 function ok<T>(data: T) {
   return { success: true as const, data };
 }
@@ -88,6 +90,29 @@ async function vaultFileContext(): Promise<VaultFileContext> {
   };
 }
 
+/** What changing the master password needs from the rest of the app (#7449). */
+const changePasswordParts: ChangePasswordParts = {
+  vault: vaultEngine,
+  hardwareKey: hardwareKeyManager,
+  clearPin: (vaultPath) => pinStore.clear(vaultPath),
+  alone: (task) => syncEngine.alone(task),
+  sync: async (request) => {
+    const config = parseSyncConfig(await vaultCrud.getSyncState());
+    if (!config) return null;
+    if (!config.enabled) throw new Error('Sync is turned off.');
+    const vaultPath = vaultEngine.getVaultPath();
+    if (!vaultPath) throw new Error('Vault is not unlocked');
+    return syncEngine.sync(request, vaultPath, {
+      config: config.backendConfig,
+      // The upload after the change never replaces what another device synced without asking.
+      policy: request === 'push' ? 'ask' : config.conflictResolution,
+    });
+  },
+  recordEvent: recordSecurityEvent,
+  recordWrongPassword: recordFailedUnlock,
+  lockWindow: () => securityManager.lockVault(),
+};
+
 export function registerVaultHandlers(): void {
   // ── VAULT_CREATE ────────────────────────────────────────────
   ipcMain.handle(IPC.VAULT_CREATE, async (_event, password: string, name?: string) => {
@@ -139,7 +164,11 @@ export function registerVaultHandlers(): void {
           }
           target = path.join(dir, dbFiles[0]);
         }
+        await finishPasswordChange(vaultEngine, target, password);
         await vaultEngine.unlock(target, password);
+        await settleAfterPasswordUnlock(changePasswordParts, target, (id) =>
+          hardwareKeyManager.recordTime(id),
+        ).catch(() => {}); // tried again at the next unlock
         await recordSecurityEvent('unlocked_password');
         return ok(target);
       } catch (err: unknown) {
@@ -204,73 +233,15 @@ export function registerVaultHandlers(): void {
   // ── VAULT_CHANGE_PASSWORD ───────────────────────────────────
   ipcMain.handle(
     IPC.VAULT_CHANGE_PASSWORD,
-    async (_event, oldPassword: string, newPassword: string) => {
+    async (_event, oldPassword: string, newPassword: string, prfOutput?: string) => {
       try {
-        // The vault must be currently unlocked
-        const currentPath = vaultEngine.getVaultPath();
-        if (!currentPath) {
-          throw new Error('Vault is not unlocked');
-        }
-
-        // Only the new password is checked: a vault with a short one still opens (#7487).
-        const problem = masterPasswordProblem(newPassword);
-        if (problem) throw new Error(problem);
-
-        // Lock the current vault first
-        const lockMark = vaultEngine.lockRequests();
-        vaultEngine.lock();
-
-        // Re-open with old password to verify correctness
-        try {
-          await vaultEngine.unlock(currentPath, oldPassword, null, lockMark);
-        } catch (err: unknown) {
-          if (isWrongPassword(err)) await recordFailedUnlock(currentPath);
-          throw err;
-        }
-
-        // Read the full database content
-        const dbKey = vaultEngine.getDbKey();
-        if (!dbKey) throw new Error('Unable to read vault key');
-
-        // Generate a new salt and derive a new key
-        await initSodium();
-        const newSalt = generateSalt();
-        const newKey = await deriveKey(newPassword, newSalt);
-        const hexNewKey = newKey.toString('hex');
-
-        // Re-key the database using SQLCipher's PRAGMA rekey
-        const db = vaultEngine.getDb();
-        await new Promise<void>((resolve, reject) => {
-          db.run(`PRAGMA rekey = "x'${hexNewKey}'";`, (err: Error | null) => {
-            if (err) reject(err);
-            else resolve();
-          });
-        });
-
-        // Update the salt file: a temp file renamed over it, so a crash mid-write can't leave a
-        // half-written salt next to the rekeyed database (#5612)
-        const saltPath = currentPath + '.salt';
-        await writeFileAtomic(saltPath, newSalt.toString('base64'));
-
-        // The PIN unlocks a copy of the old key, which no longer opens the vault (#2653)
-        pinStore.clear(currentPath);
-
-        // Lock and re-unlock with the new password to verify
-        // (the new key is reused: the reopen proves the rekeyed file opens with it, #5661)
-        vaultEngine.lock();
-        try {
-          await vaultEngine.unlock(
-            currentPath,
+        return ok(
+          await changeMasterPassword(changePasswordParts, {
+            oldPassword: String(oldPassword ?? ''),
             newPassword,
-            { key: newKey, salt: newSalt.toString('base64') },
-            lockMark,
-          );
-        } finally {
-          zeroBuffer(newKey);
-        }
-        await recordSecurityEvent('password_changed');
-
-        return ok(null);
+            prfOutput: typeof prfOutput === 'string' ? prfOutput : undefined,
+          }),
+        );
       } catch (err: unknown) {
         return fail(err instanceof Error ? err.message : String(err));
       }

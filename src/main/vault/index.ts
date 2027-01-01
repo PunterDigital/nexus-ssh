@@ -4,6 +4,7 @@
 // create, unlock, lock, destroy.
 // ============================================================
 
+import { timingSafeEqual } from 'crypto';
 import { promises as fs } from 'fs';
 const { Database, OPEN_READONLY } = require('@journeyapps/sqlcipher');
 // eslint-disable-next-line @typescript-eslint/no-redeclare -- type alias for the runtime class
@@ -21,6 +22,7 @@ import { parseRecord, type SyncRecord, type VaultFileInfo } from '../sync/sync-r
 import type { SyncHistoryEvent } from '../../shared/types';
 import type { SecurityEvent } from '../../shared/security-events';
 import { addEvents, readEvents } from './security-events';
+import type { VaultFileCrypto } from './password-change';
 import {
   initSodium,
   generateSalt,
@@ -181,8 +183,10 @@ export class LockedWhileOpeningError extends Error {
   }
 }
 
-class VaultEngine {
+class VaultEngine implements VaultFileCrypto {
   private db: Database | null = null;
+  /** Resolves once the file of the vault that was locked last is closed. */
+  private closing: Promise<void> = Promise.resolve();
   private dbKey: Buffer | null = null;
   private vaultPath: string | null = null;
   /**
@@ -499,11 +503,7 @@ class VaultEngine {
     // The next unlock will need Argon2id: have its worker ready (#5661).
     if (this.db) warmKdfWorker();
     if (this.db) {
-      try {
-        this.db.close();
-      } catch {
-        // Best-effort close
-      }
+      this.closing = closeDatabase(this.db).catch(() => {});
       this.db = null;
     }
 
@@ -528,6 +528,86 @@ class VaultEngine {
       this.dbKey && this.keySalt ? { key: Buffer.from(this.dbKey), salt: this.keySalt } : null;
     this.lock();
     return held;
+  }
+
+  // -----------------------------------------------------------------------
+  // Changing the master password (password-change.ts, #7449)
+  // -----------------------------------------------------------------------
+
+  /** Whether `password` is the open vault's master password. */
+  async isPassword(password: string): Promise<boolean> {
+    const open = this.dbKey;
+    const salt = await readSalt(`${this.vaultPath}.salt`);
+    if (!open || !salt) return false;
+    const key = await this.deriveKey(password, Buffer.from(salt, 'base64'));
+    try {
+      return this.dbKey === open && timingSafeEqual(key, open);
+    } finally {
+      zeroBuffer(key);
+    }
+  }
+
+  /** Close the vault and wait until its file is whole and closed. The caller must zero the key. */
+  async closeWithKey(): Promise<Buffer> {
+    const db = this.getDb();
+    await dbRun(db, `PRAGMA wal_checkpoint(TRUNCATE);`);
+    if (this.db !== db || !this.dbKey) throw new Error('Vault is locked');
+    const key = Buffer.from(this.dbKey);
+    this.lock();
+    await this.closing;
+    return key;
+  }
+
+  async deriveKey(password: string, salt: Buffer): Promise<Buffer> {
+    await initSodium();
+    return deriveKey(password, salt);
+  }
+
+  private async openFile(dbPath: string, key: Buffer): Promise<Database> {
+    const db = await openDatabase(dbPath);
+    try {
+      await dbRun(db, `PRAGMA key = "x'${key.toString('hex')}'";`);
+      await dbRun(db, `PRAGMA cipher_page_size = ${SQLCIPHER_PAGE_SIZE};`);
+      await dbRun(db, `PRAGMA kdf_iter = 0;`);
+      await dbGet(db, `SELECT count(*) AS cnt FROM hosts;`);
+      return db;
+    } catch (err) {
+      await closeDatabase(db).catch(() => {});
+      throw err;
+    }
+  }
+
+  async opensWith(dbPath: string, key: Buffer): Promise<boolean> {
+    let db: Database | null = null;
+    try {
+      db = await this.openFile(dbPath, key);
+      // Reads every page, and SQLCipher checks each one.
+      const rows = await dbAll(db, `PRAGMA integrity_check;`);
+      return rows.length === 1 && Object.values(rows[0])[0] === 'ok';
+    } catch {
+      return false;
+    } finally {
+      if (db) await closeDatabase(db).catch(() => {});
+    }
+  }
+
+  async rekeyFile(dbPath: string, oldKey: Buffer, newKey: Buffer): Promise<void> {
+    const digestOf = async (db: Database) => (await readContent((sql) => dbAll(db, sql), null)).digest;
+    const before = await this.openFile(dbPath, oldKey);
+    let digest: string;
+    try {
+      digest = await digestOf(before);
+      await dbRun(before, `PRAGMA rekey = "x'${newKey.toString('hex')}'";`);
+    } finally {
+      await closeDatabase(before);
+    }
+    if (!(await this.opensWith(dbPath, newKey))) throw new Error("The copy didn't open with the new password.");
+    const after = await this.openFile(dbPath, newKey);
+    try {
+      if ((await digestOf(after)) !== digest) throw new Error("The copy doesn't hold the same as the vault.");
+    } finally {
+      await closeDatabase(after);
+    }
   }
 
   // -----------------------------------------------------------------------

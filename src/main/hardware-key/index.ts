@@ -231,6 +231,17 @@ class HardwareKeyManager {
     }
   }
 
+  /** When a record was made, or null when that isn't known. */
+  async recordTime(vaultId: string): Promise<Date | null> {
+    const raw = await loadEncrypted(vaultId).catch(() => null);
+    try {
+      const made = new Date((JSON.parse(raw ?? '') as StoredHardwareKeyData).createdAt);
+      return Number.isNaN(made.getTime()) ? null : made;
+    } catch {
+      return null;
+    }
+  }
+
   isSetup(vaultId: string): boolean {
     return fs.existsSync(getFilePath(vaultId));
   }

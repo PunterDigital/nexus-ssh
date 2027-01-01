@@ -12,6 +12,7 @@ import type {
   BackendConfig,
   ConflictResolution,
   KnownHost,
+  SyncAnswer,
   SyncBackendType,
   SyncHistoryEvent,
   SyncQuestion,
@@ -84,7 +85,7 @@ export interface SyncOptions {
   /** What to do when both sides changed. Default: ask. */
   policy?: ConflictResolution;
   /** The user's answer to an earlier question. */
-  answer?: { token: string; keep: 'local' | 'remote' };
+  answer?: SyncAnswer;
 }
 
 /**
@@ -298,7 +299,12 @@ class SyncEngine {
    * Compare the vault with the synced copy, decide (sync-record.ts), and push, pull, ask or leave
    * it. One at a time: the next one waits, and all of them wait for the upload after a lock.
    */
-  async sync(request: SyncRequest, vaultPath: string, options: SyncOptions = {}): Promise<SyncResult> {
+  sync(request: SyncRequest, vaultPath: string, options: SyncOptions = {}): Promise<SyncResult> {
+    return this.alone(() => this.syncNow(request, vaultPath, options));
+  }
+
+  /** Run `task` while no sync runs: the next one waits for it. */
+  async alone<T>(task: () => Promise<T>): Promise<T> {
     const previous = this.running;
     // Only one that is on its way already: a later one waits for this sync.
     const lockPush = this.lockPush;
@@ -306,7 +312,7 @@ class SyncEngine {
     const work = (async () => {
       await previous;
       await lockPush;
-      return this.syncNow(request, vaultPath, options);
+      return task();
     })();
     this.running = work.catch(() => {});
     try {
@@ -319,8 +325,11 @@ class SyncEngine {
   private async syncNow(
     request: SyncRequest,
     dbPath: string,
-    { config, policy = 'ask', answer }: SyncOptions
+    { config, policy: setting = 'ask', answer }: SyncOptions
   ): Promise<SyncResult> {
+    const remotePassword = answer?.password;
+    // Someone who types a password wants that copy: ask about changes here, whatever the setting.
+    const policy = remotePassword ? 'ask' : setting;
     const manual = request === 'push' || request === 'pull';
     let direction: 'push' | 'pull' = request === 'pull' || request === 'launch' ? 'pull' : 'push';
     const saltPath = dbPath + VAULT_SALT_EXTENSION;
@@ -354,13 +363,16 @@ class SyncEngine {
         if (unchanged) seen = look(this.lastRemote!.file);
         // Before anything is replaced, look at the synced copy itself and not at its listing.
         if (!unchanged || (seen.action !== 'nothing' && seen.action !== 'ask')) {
-          seen = look(await this.fetchRemote(vault, local, dbPath, files, meta));
+          seen = look(await this.fetchRemote(vault, local, dbPath, files, meta, remotePassword));
         }
       }
       const { comparison, remote } = seen;
+      if (remotePassword && comparison.state === 'unreadable') {
+        throw new Error("The synced copy doesn't open with that password. Your local vault was not changed.");
+      }
       let { action } = seen;
 
-      const question = remote ? this.question(direction, comparison, local, remote, canPull) : null;
+      const question = remote ? this.question(direction, comparison, local, remote, canPull, dbPath) : null;
       if (answer && answer.token === question?.token) {
         action = answer.keep === 'local' ? 'push' : 'pull';
       }
@@ -384,7 +396,7 @@ class SyncEngine {
           direction = 'pull';
           if (!canPull) throw new Error(NO_PASSWORD_PULL);
           this.setStatusSyncing('pull');
-          await this.swapIn(vault, dbPath, local, files, remote!);
+          await this.swapIn(vault, dbPath, local, files, remote!, remotePassword);
           break;
         case 'ask': {
           const text = CONFLICT_KINDS[question!.remote];
@@ -422,7 +434,8 @@ class SyncEngine {
     local: LocalInfo,
     dbPath: string,
     files: { db: string; salt: string },
-    meta: FileMetadata
+    meta: FileMetadata,
+    remotePassword?: string
   ): Promise<RemoteFile> {
     const dbName = path.basename(dbPath);
     this.downloads++;
@@ -432,7 +445,11 @@ class SyncEngine {
     if (!allMarks(recordOf(local)).some((m) => m.hash === hash)) {
       await this.fetchSalt(dbName, files.salt);
       try {
-        const { digest, ...info } = await vault.inspect(files.db, files.salt, vault.passwordFor(dbPath));
+        const { digest, ...info } = await vault.inspect(
+          files.db,
+          files.salt,
+          remotePassword ?? vault.passwordFor(dbPath)
+        );
         Object.assign(file, { info, digest });
       } catch {
         // Not a vault that opens with this password or key: compare() says "unreadable"
@@ -454,14 +471,17 @@ class SyncEngine {
     { state, localChanged, adoptable }: Comparison,
     local: LocalInfo,
     remote: RemoteFile,
-    canPull: boolean
+    canPull: boolean,
+    dbPath: string
   ): SyncQuestion {
     return {
       direction,
       remote: state === 'different' || state === 'unreadable' || state === 'same' ? state : 'changed',
       localChanged,
       canUseSynced: canPull && adoptable && state !== 'unreadable' && state !== 'older',
-      token: crypto.createHash('sha256').update(`${remote.hash} ${local.digest}`).digest('hex'),
+      canEnterPassword: state === 'unreadable' && !!this.vault().passwordFor(dbPath),
+      // With the state: what was answered before the copy could be read doesn't count after.
+      token: crypto.createHash('sha256').update(`${remote.hash} ${local.digest} ${state}`).digest('hex'),
     };
   }
 
@@ -505,12 +525,13 @@ class SyncEngine {
     dbPath: string,
     local: LocalInfo,
     files: { db: string; salt: string },
-    remote: RemoteFile
+    remote: RemoteFile,
+    remotePassword?: string
   ): Promise<void> {
     const saltPath = dbPath + VAULT_SALT_EXTENSION;
     await this.fetchSalt(path.basename(dbPath), files.salt);
     // Never delete the local vault for a file nobody checked: it must open with this
-    // vault's password, be this vault and not be older (#5611).
+    // vault's password (or the one the user typed for it), be this vault and not be older (#5611).
     await verifyAndSwap(vault, {
       dbPath,
       saltPath,
@@ -518,6 +539,7 @@ class SyncEngine {
       tmpSalt: files.salt,
       remoteHash: remote.hash,
       localDigest: local.digest,
+      remotePassword,
     });
   }
 

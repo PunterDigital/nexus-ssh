@@ -8,9 +8,11 @@ import type {
   HostLoginDraft,
   Identity,
   IdentityInput,
+  PasswordChangeResult,
   PasswordOwner,
   KnownHostEntry,
   SSHCloseInfo,
+  SyncAnswer,
   SyncResult,
   UpdateStatus,
 } from '../shared/types';
@@ -60,8 +62,9 @@ const nexusAPI = {
     /** Changes each time main closed the open sessions. */
     sessionEpoch: () =>
       call<number>('vault:session-epoch'),
-    changePassword: (oldPassword: string, newPassword: string) =>
-      call('vault:change-password', oldPassword, newPassword),
+    /** `prfOutput`: what the hardware key answered, to keep it working with the new password. */
+    changePassword: (oldPassword: string, newPassword: string, prfOutput?: string) =>
+      call<PasswordChangeResult>('vault:change-password', oldPassword, newPassword, prfOutput),
     /** Rename a locked vault's files (and its unlock data). Resolves to the new path. */
     rename: (vaultPath: string, newName: string) =>
       call<string>('vault:rename', vaultPath, newName),
@@ -277,9 +280,9 @@ const nexusAPI = {
       call('sync:configure', config),
     getConfig: () =>
       call('sync:get-config'),
-    push: (answer?: { token: string; keep: 'local' | 'remote' }) =>
+    push: (answer?: SyncAnswer) =>
       call<SyncResult>('sync:push', answer),
-    pull: (answer?: { token: string; keep: 'local' | 'remote' }) =>
+    pull: (answer?: SyncAnswer) =>
       call<SyncResult>('sync:pull', answer),
     getStatus: () =>
       call('sync:get-status'),

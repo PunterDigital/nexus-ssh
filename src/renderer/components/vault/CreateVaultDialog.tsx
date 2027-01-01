@@ -34,7 +34,7 @@ const STRENGTH_FILL: Record<PasswordStrength, string> = {
 };
 
 /** Four-segment meter: one segment per strength step. */
-function StrengthMeter({ strength }: { strength: StrengthResult }): React.ReactElement {
+export function StrengthMeter({ strength }: { strength: StrengthResult }): React.ReactElement {
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between text-caption">
