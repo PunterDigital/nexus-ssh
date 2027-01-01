@@ -128,6 +128,7 @@ export function registerHardwareKeyHandlers(): void {
 
       try {
         await initSodium();
+        await hardwareKeyManager.requireStorage();
 
         const dir = await getDefaultVaultDir();
         const base = sanitizeVaultFilename(payload.name ?? 'vault');

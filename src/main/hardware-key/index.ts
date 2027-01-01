@@ -24,6 +24,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 const sodium = require('libsodium-wrappers-sumo');
 import * as kdf from '../kdf';
+import { waitForSavedOsKey } from './os-key';
 import { HWKEY_EXTENSION, legacyRecordId, recordCandidates, recordId } from './record-names';
 import {
   normalizeUserVerification,
@@ -80,10 +81,15 @@ async function writeAtomic(filePath: string, data: Buffer): Promise<void> {
   await fs.promises.rename(tmp, filePath);
 }
 
-async function storeEncrypted(vaultId: string, data: string): Promise<void> {
+async function requireStorage(): Promise<void> {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error('OS encryption is not available. Cannot store hardware-key data securely.');
   }
+  await waitForSavedOsKey(app.getPath('userData'));
+}
+
+async function storeEncrypted(vaultId: string, data: string): Promise<void> {
+  await requireStorage();
   ensureDir();
   const encrypted = await safeStorage.encryptStringAsync(data);
   await writeAtomic(getFilePath(vaultId), encrypted);
@@ -101,6 +107,7 @@ async function loadEncrypted(vaultId: string): Promise<string | null> {
     // The OS key was rotated (or a stronger one is available): store the data
     // under the new key. If that fails, the old file still decrypts.
     try {
+      await waitForSavedOsKey(app.getPath('userData'));
       await writeAtomic(filePath, await safeStorage.encryptStringAsync(result));
     } catch {
       /* keep the existing file */
@@ -128,6 +135,14 @@ export interface SetupHardwareKeyOptions {
 }
 
 class HardwareKeyManager {
+  /**
+   * Throws when a record can't be stored safely. For a passwordless vault the record is the only
+   * way in, so check before the vault is made.
+   */
+  async requireStorage(): Promise<void> {
+    await requireStorage();
+  }
+
   /**
    * Wrap the supplied DEK with a hardware-key-derived KEK and persist it.
    * Used both when adding a hardware key to an existing password-protected
