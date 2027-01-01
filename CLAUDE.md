@@ -418,11 +418,14 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
   folder (a moved vault folder; with two there is no telling, so neither). After an unlock
   (`settleAfterUnlock`) a record found under another name is copied to the own name and kept;
   once the own record unlocks, `<name>.hwkey` is deleted if it holds the same data. The migration
-  never deletes another folder's record (a copy of the vault may be there). Rename never overwrites an
-  existing `<new>.hwkey` (another vault's, possibly); delete trashes both names.
+  never deletes another folder's record (a copy of the vault may be there). Rename and delete touch only
+  the vault's own files: `<name>.hwkey` stays for another vault of that name, and a renamed vault that unlocked with
+  a shared record gets its own copy (#9140).
   Removing a key (Settings, or a password change without a touch) deletes only the vault's own record and leaves
-  `<own name>.own-only`, so the vault no longer finds a shared one (#9105). It is ignored without a `.salt`: then a
-  record is the only way in.
+  `<own name>.own-only`, so the vault no longer finds a shared one (#9105). A new vault with a master password gets
+  that file too (#9141). It holds the first 16 bytes of the `.db` (SQLCipher's salt) and counts for that file only, and
+  not without a `.salt`: then a record is the only way in. A vault from before has no such file and can't be told from
+  a moved one, so a shared record is still offered there, with a note (`status().shared`).
   `tests/e2e/hardware-key-records.spec.ts` covers two same-named vaults and the migration on a
   copied profile. Test profiles can set `NEXUS_TRASH_DIR` to move them
   into a folder instead of the real Recycle Bin. Sync settings live inside the `.db`.

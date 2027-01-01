@@ -45,15 +45,19 @@ export function HardwareKeyControls(): React.ReactElement {
 
   return (
     <>
-      {key.state === 'ready' ? (
-        <Button size="sm" onClick={() => setDialog('remove')}>
-          Remove Key…
-        </Button>
-      ) : (
-        <Button size="sm" icon={Usb} onClick={() => setDialog('add')}>
-          {key.state === 'unreadable' ? 'Add Key Again…' : 'Add Key…'}
-        </Button>
-      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        {/* A shared key may be another vault's: then this one still needs its own (#9141). */}
+        {(key.state !== 'ready' || key.shared) && (
+          <Button size="sm" icon={Usb} onClick={() => setDialog('add')}>
+            {key.state === 'unreadable' ? 'Add Key Again…' : 'Add Key…'}
+          </Button>
+        )}
+        {key.state === 'ready' && (
+          <Button size="sm" onClick={() => setDialog('remove')}>
+            Remove Key…
+          </Button>
+        )}
+      </div>
       {dialog === 'add' && (
         <AddHardwareKeyDialog
           vaultPath={vaultPath}

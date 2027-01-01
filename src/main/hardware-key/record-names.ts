@@ -17,8 +17,9 @@
 // has unlocked the vault once, and the old file is deleted only after
 // the copy has unlocked it too (hardware-key/index.ts).
 //
-// A record found by 2 or 3 may belong to another vault. Once it is known not to open this one,
-// an empty `<file name>.<hash of its folder>.own-only` file says to look for 1 only (#9105).
+// A record found by 2 or 3 may belong to another vault. When it is known not to open this one
+// (its key was removed, or it was made with a master password), the file
+// `<file name>.<hash of its folder>.own-only` says to look for 1 only (#9105, #9141).
 //
 // No Electron imports: unit-tested, and used by vault/manage.ts.
 // ============================================================
@@ -99,9 +100,9 @@ export function recordCandidates(
 }
 
 /**
- * The store files that belong to a vault for rename and delete in the vault picker: its own
- * path-named record and the old file-name record. Records from other folders are left alone.
+ * The store files that belong to this vault alone, for rename and delete in the vault picker. Not
+ * the old file-name record: another vault of that name may need it (#9140).
  */
 export function recordFileNames(vaultPath: string, platform: NodeJS.Platform = process.platform): string[] {
-  return [`${recordId(vaultPath, platform)}${HWKEY_EXTENSION}`, `${legacyRecordId(vaultPath)}${HWKEY_EXTENSION}`];
+  return [`${recordId(vaultPath, platform)}${HWKEY_EXTENSION}`, ownOnlyFileName(vaultPath, platform)];
 }

@@ -30,12 +30,14 @@ export interface SideStore {
   dir: string;
   /**
    * The vault's file names in `dir`, given its path; the same order for any path, so a rename
-   * pairs them up. `trashStale`: a file already under the new name when the vault had none is
-   * left over from a vault deleted by hand, and goes to the trash rather than attach itself to
-   * the renamed vault. False for names other vaults may share (#5902: the old file-name
-   * hardware-key record, which a same-named vault in another folder may still use).
+   * pairs them up. Names that other vaults may share don't belong in this list (#9140).
    */
-  fileNames: (vaultPath: string) => Array<{ name: string; trashStale: boolean }>;
+  fileNames: (vaultPath: string) => string[];
+  /**
+   * Called before a rename. The returned function runs after the vault's files have moved, with the
+   * new path: it gives the vault its own copy of data it shares with others (#9140).
+   */
+  beforeRename?: (vaultPath: string) => Promise<(renamed: string) => Promise<void>>;
 }
 
 /** SQLite files that sit next to the .db (only after a crash, usually). */
@@ -105,24 +107,19 @@ function assertNotOpen(vaultPath: string, ctx: VaultFileContext, action: string)
   }
 }
 
-/**
- * Every file that belongs to the vault, as [current path, path for a vault called `name`,
- * whether a stale file at the new path goes to the trash].
- */
-function vaultFilePairs(vaultPath: string, name: string, ctx: VaultFileContext): Array<[string, string, boolean]> {
+/** Every file that belongs to the vault, as [current path, path for a vault called `name`]. */
+function vaultFilePairs(vaultPath: string, name: string, ctx: VaultFileContext): Array<[string, string]> {
   const target = path.join(path.dirname(vaultPath), `${name}${VAULT_FILE_EXTENSION}`);
-  const pairs: Array<[string, string, boolean]> = [
-    [vaultPath, target, true],
-    [vaultPath + VAULT_SALT_EXTENSION, target + VAULT_SALT_EXTENSION, true],
-    ...DB_COMPANIONS.map((s): [string, string, boolean] => [vaultPath + s, target + s, true]),
-    ...EXTRA_FILES.map((s): [string, string, boolean] => [vaultPath + s, target + s, true]),
+  const pairs: Array<[string, string]> = [
+    [vaultPath, target],
+    [vaultPath + VAULT_SALT_EXTENSION, target + VAULT_SALT_EXTENSION],
+    ...DB_COMPANIONS.map((s): [string, string] => [vaultPath + s, target + s]),
+    ...EXTRA_FILES.map((s): [string, string] => [vaultPath + s, target + s]),
   ];
   for (const store of ctx.sideStores) {
     const from = store.fileNames(vaultPath);
     const to = store.fileNames(target);
-    from.forEach(({ name: file, trashStale }, i) => {
-      pairs.push([path.join(store.dir, file), path.join(store.dir, to[i].name), trashStale]);
-    });
+    from.forEach((file, i) => pairs.push([path.join(store.dir, file), path.join(store.dir, to[i])]));
   }
   return pairs;
 }
@@ -146,20 +143,19 @@ export async function renameVault(vaultPath: unknown, newName: unknown, ctx: Vau
   const caseOnly = samePath(from, to);
   if (!caseOnly && (await exists(to))) throw new Error(`A vault called "${name}" already exists`);
 
+  const afterMove = await Promise.all(ctx.sideStores.map((store) => store.beforeRename?.(from)));
   const done: Array<[string, string]> = [];
   try {
-    for (const [src, dest, trashStale] of pairs) {
+    for (const [src, dest] of pairs) {
       if (!(await exists(src))) {
         // Unlock data left behind by a vault deleted by hand would attach itself to this one.
-        if (trashStale && !caseOnly && (await exists(dest))) await ctx.trash(dest);
+        if (!caseOnly && (await exists(dest))) await ctx.trash(dest);
         continue;
       }
-      // A shared name that another vault's file already has: never overwrite it (#5902). This
-      // vault's copy stays under its old name instead.
-      if (!trashStale && !caseOnly && (await exists(dest))) continue;
       await fs.rename(src, dest);
       done.push([src, dest]);
     }
+    for (const finish of afterMove) await finish?.(to);
   } catch (err) {
     // Put back what was already moved, so the vault isn't left half renamed.
     for (const [src, dest] of done.reverse()) await fs.rename(dest, src).catch(() => {});

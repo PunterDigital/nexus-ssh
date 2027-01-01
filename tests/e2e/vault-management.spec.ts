@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { removeDirs } from '../fixtures/temp-dirs';
@@ -65,11 +65,14 @@ test('rename, show in folder and delete vaults from the vault picker', async () 
   await expect(page.getByText('You have 2 vaults')).toBeVisible();
   expect(vaultFiles()).toEqual(['Alpha.db', 'Alpha.db.salt', 'Beta.db', 'Beta.db.salt']);
 
-  // Unlock data kept outside the vault folder must follow a rename (a stand-in .hwkey file).
-  mkdirSync(hwkeyDir, { recursive: true });
-  writeFileSync(path.join(hwkeyDir, 'Alpha.hwkey'), 'test');
+  // Unlock data kept outside the vault folder must follow a rename (stand-in .hwkey files), but not
+  // what another vault called Alpha may need (#9140).
+  const noKey = readdirSync(hwkeyDir).find((f) => /^Alpha\..*\.own-only$/.test(f))!; // #9141
+  const own = noKey.replace('.own-only', '.hwkey');
+  writeFileSync(path.join(hwkeyDir, own), 'test');
+  writeFileSync(path.join(hwkeyDir, 'Alpha.hwkey'), 'shared');
 
-  // Rename Alpha: the files (and its .hwkey) move, the picker shows the new name.
+  // Rename Alpha: the files (and its own .hwkey) move, the picker shows the new name.
   await vaultAction(page, 'Alpha', 'Rename…');
   const rename = page.getByRole('dialog', { name: 'Rename Alpha' });
   await expect(rename.getByLabel('Vault name')).toHaveValue('Alpha');
@@ -83,7 +86,9 @@ test('rename, show in folder and delete vaults from the vault picker', async () 
   await expect(page.getByRole('button', { name: 'More actions for Alpha Work' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'More actions for Alpha', exact: true })).toHaveCount(0);
   expect(vaultFiles()).toEqual(['Alpha Work.db', 'Alpha Work.db.salt', 'Beta.db', 'Beta.db.salt']);
-  expect(readdirSync(hwkeyDir)).toEqual(['Alpha Work.hwkey']);
+  expect(readdirSync(hwkeyDir).filter((f) => f.startsWith('Alpha')).sort()).toEqual(
+    [noKey, own].map((f) => f.replace('Alpha', 'Alpha Work')).concat('Alpha.hwkey').sort(),
+  );
 
   // Show in Folder asks the OS file manager for that vault (stubbed: no Explorer window in a test).
   await app.evaluate(({ shell }) => {
@@ -118,8 +123,10 @@ test('rename, show in folder and delete vaults from the vault picker', async () 
   await expect(page.getByRole('status').filter({ hasText: 'Deleted Beta' })).toBeVisible();
   await expect(page.getByText('You have 1 vault')).toBeVisible();
   expect(vaultFiles()).toEqual(['Alpha Work.db', 'Alpha Work.db.salt']);
-  // Recoverable: both files are in the (test) Recycle Bin.
-  expect(readdirSync(trashDir).map((f) => f.replace(/^\d+-/, '')).sort()).toEqual(['Beta.db', 'Beta.db.salt']);
+  // Recoverable: its files are in the (test) Recycle Bin.
+  expect(readdirSync(trashDir).map((f) => f.replace(/^\d+-/, '')).sort()).toEqual(
+    ['Beta.db', 'Beta.db.salt', noKey.replace('Alpha', 'Beta')].sort(),
+  );
 
   // The renamed vault still opens with its password, under its new name.
   readdirSync(hwkeyDir).forEach((f) => rmSync(path.join(hwkeyDir, f))); // the stand-in isn't a real key
@@ -140,5 +147,5 @@ test('rename, show in folder and delete vaults from the vault picker', async () 
   await expect(page.getByRole('button', { name: 'Create Your First Vault' })).toBeVisible();
   expect(vaultFiles()).toEqual([]);
   expect(existsSync(path.join(trashDir))).toBe(true);
-  expect(readdirSync(trashDir)).toHaveLength(4);
+  expect(readdirSync(trashDir)).toHaveLength(5);
 });
