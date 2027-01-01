@@ -108,6 +108,9 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
   (`app_meta.created_at`, unless this one never synced: the second-device flow) and not be older
   (`app_meta.sync_generation`, which every upload bumps). Then the local files are
   copied to `.bak`, the download is renamed over them, and the `.bak` goes back if it won't open.
+  This device's own sync settings, history, events and the marks of the sync are written into the
+  download before the swap (`vaultEngine.prepareFile`, #9073): never add a step after it, a lock or a
+  crash would skip it (`tests/unit/sync-device-state.test.ts`, real engine on plain SQLite).
   A pull needs the vault unlocked with a password (hardware-key-only vaults can't pull, as before).
   The `.salt` is optional everywhere in sync (#5885): a hardware-key passwordless vault
   (`createWithKey`) has none, so push uploads it only if it exists, a pull from such a vault

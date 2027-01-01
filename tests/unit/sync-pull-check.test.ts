@@ -95,8 +95,11 @@ class FakeVault {
         );
       },
       addHistory: async (events) => void this.history.unshift(...[...events].reverse()),
-      readDevice: async () => ({ settings: { folder: 'mine' }, history: null }),
-      writeDevice: async (state) => void (this.device = state),
+      readDevice: async () => ({ settings: { folder: 'mine' }, history: null, securityEvents: [] }),
+      prepare: async (file, _salt, _password, { record, generation, device }) => {
+        this.device = device;
+        writeFileSync(file, JSON.stringify({ ...this.read(file), record, generation }));
+      },
     };
   }
 

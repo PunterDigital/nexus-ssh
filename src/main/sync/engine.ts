@@ -29,8 +29,6 @@ import {
   allMarks,
   compare,
   decide,
-  generationId,
-  ownMark,
   recordOf,
   withBase,
   withSent,
@@ -42,7 +40,6 @@ import {
   type SyncRequest,
 } from './sync-record';
 import { withTimeLimit } from './time-limit';
-import type { DeviceSyncState } from '../vault/index';
 
 /** The whole upload after a lock, connecting included, may take this long (#7447). */
 const LOCK_PUSH_LIMIT_MS = 120_000;
@@ -125,7 +122,8 @@ function engineVault(): EngineVault {
     writeRecord: (record, generation) => vaultEngine.writeSyncRecord(record, generation),
     addHistory: (events) => vaultEngine.addSyncHistory(events),
     readDevice: () => vaultEngine.readDeviceSyncState(),
-    writeDevice: (state) => vaultEngine.writeDeviceSyncState(state),
+    prepare: (dbPath, saltPath, password, state) =>
+      vaultEngine.prepareFile(dbPath, saltPath, password, state),
   };
 }
 
@@ -149,9 +147,6 @@ type EngineVault = SyncVault & {
   /** Keep the sync marks and the generation in the open vault (sync-record.ts). */
   writeRecord(record: SyncRecord, generation: number): Promise<void>;
   addHistory(events: SyncHistoryEvent[]): Promise<void>;
-  /** This device's own sync settings and history, which a pull must not replace. */
-  readDevice(): Promise<DeviceSyncState>;
-  writeDevice(state: DeviceSyncState): Promise<void>;
   /** Drop any key kept between lock() and unlock(). */
   forget?(): void;
 };
@@ -514,7 +509,6 @@ class SyncEngine {
   ): Promise<void> {
     const saltPath = dbPath + VAULT_SALT_EXTENSION;
     await this.fetchSalt(path.basename(dbPath), files.salt);
-    const device = await vault.readDevice();
     // Never delete the local vault for a file nobody checked: it must open with this
     // vault's password, be this vault and not be older (#5611).
     await verifyAndSwap(vault, {
@@ -522,18 +516,9 @@ class SyncEngine {
       saltPath,
       tmpDb: files.db,
       tmpSalt: files.salt,
+      remoteHash: remote.hash,
       localDigest: local.digest,
     });
-    if (!vault.isOpen(dbPath)) return; // locked meanwhile (#7436)
-    const pulled = await vault.localInfo();
-    const mark: SyncMark = {
-      id: ownMark(pulled)?.id ?? generationId(pulled.generation),
-      generation: pulled.generation,
-      digest: pulled.digest,
-      hash: remote.hash,
-    };
-    await vault.writeRecord({ base: mark, sent: [] }, pulled.generation);
-    await vault.writeDevice(device);
   }
 
   // --- Sync on lock (#7447) ---
