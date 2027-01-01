@@ -101,6 +101,16 @@ function sftpWrite(sftp: SFTPWrapper, handle: Buffer): WriteAt {
     );
 }
 
+/**
+ * The access rights of a finished download (macOS, Linux): what a new file gets here, without
+ * what the remote file doesn't allow. The owner can always read and write it, and setuid, setgid
+ * and sticky are never taken over (#7511).
+ */
+export function downloadMode(remoteMode: number | undefined, umask: number): number {
+  const usual = 0o666 & ~umask;
+  return remoteMode === undefined ? usual : (usual & remoteMode) | 0o600;
+}
+
 // ---------------------------------------------------------------------------
 // SFTPManager
 // ---------------------------------------------------------------------------
@@ -619,16 +629,21 @@ class SFTPManager {
     const dir = path.dirname(queueItem.localPath);
     const part = path.join(dir, `.nexus-download-${queueItem.id}.part`);
     try {
-      const local = await fsPromises.open(part, 'wx');
+      // Only readable by this user until it is complete.
+      const local = await fsPromises.open(part, 'wx', 0o600);
       state.partPath = part;
       try {
         const remote = await sftpOpen(sftp, queueItem.remotePath, 'r');
         try {
-          const size = (await sftpFstat(sftp, remote)).size ?? state.item.size;
+          const stats = await sftpFstat(sftp, remote);
+          const size = stats.size ?? state.item.size;
           state.item.size = size;
           await this.copyPipelined(state, size, sftpRead(sftp, remote), async (buf, length, position) => {
             await local.write(buf, 0, length, position);
           });
+          if (process.platform !== 'win32') {
+            await local.chmod(downloadMode(stats.mode, process.umask()));
+          }
         } finally {
           await sftpClose(sftp, remote).catch(() => {});
         }

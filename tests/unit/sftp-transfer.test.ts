@@ -18,7 +18,7 @@ import { startTestServer, type TestServer } from '../fixtures/ssh-server';
 // The SFTP manager pulls in the SSH manager, which registers IPC handlers via electron.
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), on: vi.fn(), once: vi.fn() } }));
 
-const { sftpManager, PROGRESS_INTERVAL_MS, SFTP_CHUNK_SIZE } = await import('../../src/main/sftp');
+const { sftpManager, downloadMode, PROGRESS_INTERVAL_MS, SFTP_CHUNK_SIZE } = await import('../../src/main/sftp');
 
 // Transfers keep 64 requests of 32 KB in flight (#5659), so the files need to be big and the
 // server slow for a transfer to last long enough to pause. Not a multiple of the chunk size,
@@ -230,6 +230,26 @@ describe('SFTP transfer speed and progress messages (#5659)', () => {
     await waitFor(() => transfer(id).status === 'completed', 60_000);
     expect(statSync(path.join(remoteDir, 'odd-size.bin')).size).toBe(FILE_SIZE);
     expect(sha(path.join(remoteDir, 'odd-size.bin'))).toBe(sha(path.join(localDir, 'big.bin')));
+  });
+});
+
+describe('the access rights of a download (#7511)', () => {
+  it('has the rights of a new file, without what the remote file does not allow', () => {
+    expect(downloadMode(0o100644, 0o022)).toBe(0o644);
+    expect(downloadMode(0o100600, 0o022)).toBe(0o600);
+    expect(downloadMode(0o100666, 0o077)).toBe(0o600);
+    expect(downloadMode(undefined, 0o022)).toBe(0o644);
+    // Never run rights, setuid or setgid, and never a file the owner can't open.
+    expect(downloadMode(0o106777, 0o022)).toBe(0o644);
+    expect(downloadMode(0o100000, 0o022)).toBe(0o600);
+  });
+
+  it.skipIf(process.platform === 'win32')('a private remote file stays private', async () => {
+    writeFileSync(path.join(remoteDir, 'private.key'), 'secret', { mode: 0o600 });
+    const dir = freshDir();
+    const id = await download('/private.key', dir);
+    await waitFor(() => transfer(id).status === 'completed');
+    expect(statSync(path.join(dir, 'private.key')).mode & 0o777).toBe(0o600);
   });
 });
 

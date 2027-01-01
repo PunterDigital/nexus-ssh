@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FTPSyncBackend } from '../../src/main/sync/backends/ftp';
+import { FilesystemSyncBackend } from '../../src/main/sync/backends/filesystem';
 import { S3SyncBackend } from '../../src/main/sync/backends/s3';
 import { startFtpTestServer, type FtpTestServer } from '../fixtures/ftp-server';
 import { startS3TestServer, type S3TestServer } from '../fixtures/s3-server';
@@ -48,6 +49,29 @@ describe('a server that accepts the connection and then says nothing (#7447)', (
       await backend.disconnect();
       for (const socket of sockets) socket.destroy();
       await new Promise((resolve) => silent.close(resolve));
+    }
+  });
+});
+
+describe('folder sync backend (#7511)', () => {
+  it('replaces the target instead of writing into it, and leaves nothing behind', async () => {
+    const remoteDir = mkdtempSync(path.join(tmpdir(), 'nexus-sync-folder-'));
+    const elsewhere = path.join(localDir, 'elsewhere.txt');
+    writeFileSync(elsewhere, 'not a vault');
+    // The target's name is a link to another file.
+    linkSync(elsewhere, path.join(remoteDir, 'vault.db'));
+    const backend = new FilesystemSyncBackend();
+    try {
+      await backend.connect({ type: 'filesystem', directoryPath: remoteDir });
+      expect(await backend.testConnection()).toBe(true);
+      await backend.upload(source, 'vault.db');
+      expect(readFileSync(path.join(remoteDir, 'vault.db')).equals(payload)).toBe(true);
+      expect(readFileSync(elsewhere, 'utf8')).toBe('not a vault');
+      await expect(backend.upload(path.join(localDir, 'missing.db'), 'vault.db')).rejects.toThrow(/upload failed/);
+      expect(readdirSync(remoteDir)).toEqual(['vault.db']);
+    } finally {
+      await backend.disconnect();
+      rmSync(remoteDir, { recursive: true, force: true });
     }
   });
 });
