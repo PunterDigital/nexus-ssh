@@ -8,7 +8,7 @@ import { IPC } from '../../shared/constants';
 import { sshManager, HANDSHAKE_TIMEOUT_MS } from '../ssh/index';
 import { createHostVerifier, hostKeyPrompter } from '../ssh/host-key';
 import * as crud from '../vault/crud';
-import { handleSessionCall } from '../security/session-guard';
+import { handleSessionCall, sessionGuard } from '../security/session-guard';
 
 /** Wrap a handler result in a standardised envelope. */
 function ok<T>(data: T) {
@@ -19,12 +19,23 @@ function fail(error: string) {
   return { success: false as const, error };
 }
 
+export const LOCKED_WHILE_CONNECTING =
+  'The vault was locked while this connection was opening, so it was closed. Connect again.';
+
+/** Note the connection on the host. A vault that was locked meanwhile can't be written. */
+async function noteConnected(hostId: string): Promise<void> {
+  await crud.updateLastConnected(hostId).catch((err: unknown) => {
+    console.warn('[ssh] last-connected time not saved:', err instanceof Error ? err.message : err);
+  });
+}
+
 export function registerSSHHandlers(): void {
   // Answers from the host-key prompt (SSH_HOST_KEY_RESPONSE)
   hostKeyPrompter.registerHandlers();
 
   // ── SSH_CONNECT ─────────────────────────────────────────────
   handleSessionCall(IPC.SSH_CONNECT, async (_event, hostId: string) => {
+    const epoch = sessionGuard.epoch();
     try {
       // 1. Resolve credentials from the vault (walks group inheritance)
       const credentials = await crud.resolveCredentials(hostId);
@@ -47,8 +58,15 @@ export function registerSSHHandlers(): void {
         rows: 24,
       });
 
-      // 5. Update last_connected timestamp
-      await crud.updateLastConnected(hostId);
+      // 5. Check for a lock that came in while it was connecting (#8331): every session has
+      //    a tab. After an unlock in the meantime it simply carries on.
+      if (!sessionGuard.isOpen() || sessionGuard.epoch() !== epoch) {
+        sshManager.disconnect(sessionId);
+        return fail(LOCKED_WHILE_CONNECTING);
+      }
+
+      // 6. Update last_connected timestamp
+      await noteConnected(hostId);
 
       return ok(sessionId);
     } catch (err: unknown) {
@@ -60,6 +78,7 @@ export function registerSSHHandlers(): void {
   // A dropped terminal session connects again under the same id, so its tab and output stay
   // (#4322). The host comes from main's record of the session, not from the renderer.
   handleSessionCall(IPC.SSH_RECONNECT, async (_event, sessionId: string) => {
+    const epoch = sessionGuard.epoch();
     try {
       const target = sshManager.reconnectTarget(sessionId);
       if (!target) throw new Error('This session can no longer reconnect');
@@ -78,7 +97,13 @@ export function registerSSHHandlers(): void {
         rows: 24,
         reconnect: true,
       });
-      await crud.updateLastConnected(target.hostId);
+      // Its tab is still there after the Lock button, so the session stays; once the sessions
+      // were closed (system lock, another vault) it goes too (#8331).
+      if (sessionGuard.epoch() !== epoch) {
+        sshManager.disconnect(sessionId);
+        return fail(LOCKED_WHILE_CONNECTING);
+      }
+      await noteConnected(target.hostId);
       return ok(sessionId);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

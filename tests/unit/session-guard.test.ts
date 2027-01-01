@@ -25,6 +25,8 @@ vi.mock('../../src/main/vault', () => ({
 const ssh = vi.hoisted(() => ({
   destroyAll: vi.fn(),
   holdOutput: vi.fn(),
+  connect: vi.fn(async () => 'new'),
+  reconnectTarget: vi.fn(() => ({ hostId: 'h1' })),
   write: vi.fn(),
   resize: vi.fn(),
   disconnect: vi.fn(),
@@ -36,7 +38,12 @@ vi.mock('../../src/main/ssh/host-key', () => ({
   hostKeyPrompter: { registerHandlers: () => {} },
   createHostVerifier: vi.fn(),
 }));
-vi.mock('../../src/main/vault/crud', () => ({}));
+const crud = vi.hoisted(() => ({
+  resolveCredentials: vi.fn(async () => ({})),
+  getHost: vi.fn(async () => ({ id: 'h1', label: 'web', colour: null })),
+  updateLastConnected: vi.fn(async () => {}),
+}));
+vi.mock('../../src/main/vault/crud', () => crud);
 const sftp = vi.hoisted(() => ({
   destroyAll: vi.fn(),
   listDirectory: vi.fn(async () => ['file']),
@@ -44,6 +51,7 @@ const sftp = vi.hoisted(() => ({
 }));
 vi.mock('../../src/main/sftp/index', () => ({ sftpManager: sftp }));
 
+const { LOCKED_WHILE_CONNECTING } = await import('../../src/main/ipc/ssh-handlers');
 const { sessionGuard, SESSIONS_LOCKED } = await import('../../src/main/security/session-guard');
 const { registerSSHHandlers } = await import('../../src/main/ipc/ssh-handlers');
 const { registerSFTPHandlers } = await import('../../src/main/ipc/sftp-handlers');
@@ -121,5 +129,52 @@ describe('session guard', () => {
     sessionGuard.hide();
     openVault('C:/vaults/work.db', 'key-after-password-change');
     expect(ssh.destroyAll).not.toHaveBeenCalled();
+  });
+});
+
+// A lock while a connection is opening (#8331).
+describe('a lock while a session connects', () => {
+  const during = (what: () => void) =>
+    ssh.connect.mockImplementationOnce(async () => {
+      what();
+      return 'new';
+    });
+  const closed = { success: false, error: LOCKED_WHILE_CONNECTING };
+
+  it('closes a new session that finishes after the lock', async () => {
+    during(() => sessionGuard.hide());
+    expect(await call(IPC.SSH_CONNECT, 'h1')).toEqual(closed);
+    expect(ssh.disconnect).toHaveBeenCalledTimes(1);
+    expect(crud.updateLastConnected).not.toHaveBeenCalled();
+  });
+
+  it('keeps it when the same vault is open again by then', async () => {
+    during(() => {
+      sessionGuard.hide();
+      openVault('C:/vaults/work.db', 'work-key');
+    });
+    expect(await call(IPC.SSH_CONNECT, 'h1')).toMatchObject({ success: true });
+    expect(ssh.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('closes it when its vault is gone, also if another one is open', async () => {
+    const switchVault = () => {
+      sessionGuard.hide();
+      openVault('C:/vaults/other.db', 'other-key');
+    };
+    during(switchVault);
+    expect(await call(IPC.SSH_CONNECT, 'h1')).toEqual(closed);
+    openVault('C:/vaults/work.db', 'work-key');
+    during(() => sessionGuard.closeAll());
+    openVault('C:/vaults/work.db', 'work-key');
+    expect(await call(IPC.SSH_RECONNECT, 's1')).toEqual(closed);
+    expect(ssh.disconnect).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a dropped session that reconnects behind the lock screen: its tab is still there', async () => {
+    during(() => sessionGuard.hide());
+    crud.updateLastConnected.mockRejectedValueOnce(new Error('Vault is locked'));
+    expect(await call(IPC.SSH_RECONNECT, 's1')).toEqual({ success: true, data: 's1' });
+    expect(ssh.disconnect).not.toHaveBeenCalled();
   });
 });
