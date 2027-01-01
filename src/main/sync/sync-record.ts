@@ -188,7 +188,9 @@ export function decide(
   if (request === 'pull') {
     if (state === 'none') return 'nothing';
     // The check before the swap refuses these, and says why.
-    if (state === 'older' || state === 'unreadable' || !adoptable) return 'pull';
+    if (state === 'older' || !adoptable) return 'pull';
+    // Its password may have been changed on another device (#7449).
+    if (state === 'unreadable') return 'ask';
     if (!localChanged) return state === 'same' ? 'nothing' : 'pull';
     return state === 'different' ? 'ask' : byPolicy('keep');
   }

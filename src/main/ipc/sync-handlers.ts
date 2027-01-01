@@ -4,12 +4,12 @@
 
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/constants';
-import { syncEngine, type SyncOptions } from '../sync/engine';
+import { syncEngine } from '../sync/engine';
 import { parseSyncConfig, type SyncConfig } from '../sync/config';
 import { refreshSyncSchedule } from '../sync/schedule';
 import { vaultEngine } from '../vault/index';
 import * as crud from '../vault/crud';
-import type { BackendConfig, SyncBackendType, SyncResult } from '../../shared/types';
+import type { BackendConfig, SyncAnswer, SyncBackendType, SyncResult } from '../../shared/types';
 
 /** Wrap a handler result in a standardised envelope. */
 function ok<T>(data: T) {
@@ -26,12 +26,13 @@ async function syncNow(direction: 'push' | 'pull', answer: unknown): Promise<Syn
   if (!vaultPath) throw new Error('Vault is not unlocked');
   const config = parseSyncConfig(await crud.getSyncState());
   if (!config) throw new Error('No sync backend configured. Open Settings → Vault Sync.');
-  const a = answer as SyncOptions['answer'] | undefined;
+  const a = answer as SyncAnswer | undefined;
   const valid = typeof a?.token === 'string' && (a.keep === 'local' || a.keep === 'remote');
+  const password = typeof a?.password === 'string' && a.password ? a.password : undefined;
   return syncEngine[direction](vaultPath, {
     config: config.backendConfig,
     policy: config.conflictResolution,
-    answer: valid ? { token: a.token, keep: a.keep } : undefined,
+    answer: valid ? { token: a.token, keep: a.keep, password } : undefined,
   });
 }
 

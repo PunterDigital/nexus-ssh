@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs, { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -19,6 +20,9 @@ vi.mock('../../src/main/kdf', async (original) => ({
 usePlainSqlcipher();
 const { vaultEngine } = await import('../../src/main/vault');
 const { syncEngine } = await import('../../src/main/sync/engine');
+const { changeVaultKey, finishPasswordChange, settlePasswordChange } = await import(
+  '../../src/main/vault/password-change'
+);
 
 const PASSWORD = 'correct horse';
 const event = (minute: number, kind: SecurityEvent['kind']): SecurityEvent => ({
@@ -35,8 +39,8 @@ const STEPS = [
   'vault closed',
   'backing up the vault',
   'backing up the salt',
-  'replacing the salt',
   'replacing the vault',
+  'replacing the salt',
   'opening again',
   'open again',
 ] as const;
@@ -62,9 +66,16 @@ const setTheme = (name: string) =>
   run(`INSERT OR REPLACE INTO app_meta (key, value) VALUES ('setting:theme', ?)`, [name]);
 const theme = () => value(`SELECT value FROM app_meta WHERE key = 'setting:theme'`);
 
-async function open(dbPath: string): Promise<void> {
+/** As the unlock handler does it. */
+async function unlock(dbPath: string, password: string): Promise<void> {
   vaultEngine.lock();
-  await vaultEngine.unlock(dbPath, PASSWORD);
+  await finishPasswordChange(vaultEngine, dbPath, password);
+  await vaultEngine.unlock(dbPath, password);
+  await settlePasswordChange(dbPath);
+}
+
+async function open(dbPath: string, password = PASSWORD): Promise<void> {
+  await unlock(dbPath, password);
   await syncEngine.disconnect();
   await syncEngine.configure({ type: 'filesystem', directoryPath: path.join(root, 'remote') });
 }
@@ -223,7 +234,7 @@ describe('what a device keeps for itself when it pulls (#9073)', { timeout: 30_0
     expect([...left.keys()]).toEqual(STEPS);
     for (const [step, dbPath] of left) {
       await open(dbPath);
-      const after = STEPS.indexOf(step as Step) >= STEPS.indexOf('opening again');
+      const after = STEPS.indexOf(step as Step) >= STEPS.indexOf('replacing the salt');
       expect(await theme(), step).toBe(after ? 'from-a' : undefined);
       expect(await own(), step).toEqual(OF_B);
     }
@@ -253,5 +264,100 @@ describe('what a device keeps for itself when it pulls (#9073)', { timeout: 30_0
     const { digest } = await vaultEngine.readContent();
     await vaultEngine.addSecurityEvents(ON_A);
     expect((await vaultEngine.readContent()).digest).toBe(digest);
+  });
+});
+
+describe('the master password was changed on another device (#7449)', { timeout: 30_000 }, () => {
+  const NEW = 'battery staple';
+  const question = async (password?: string, token = '') => {
+    const result = await syncEngine.pull(b, password ? { answer: { token, keep: 'remote', password } } : {});
+    if (result.outcome !== 'question') throw new Error(result.outcome);
+    return result.question;
+  };
+  const opens = (dbPath: string, password: string) =>
+    unlock(dbPath, password).then(
+      () => true,
+      () => false,
+    );
+
+  beforeEach(async () => {
+    await syncEngine.pull(b);
+    await open(a);
+    const salt = randomBytes(16);
+    const newKey = await vaultEngine.deriveKey(NEW, salt);
+    const oldKey = await vaultEngine.closeWithKey();
+    await changeVaultKey(vaultEngine, a, { oldKey, newKey, newSalt: salt.toString('base64'), mayGoOn: () => {} });
+    await open(a, NEW);
+    await setTheme('after the change');
+    expect(await syncEngine.push(a)).toEqual({ outcome: 'pushed' });
+    await open(b);
+  });
+
+  it('asks for the new password, and then has the vault under it', async () => {
+    const asked = await question();
+    expect(asked).toMatchObject({ remote: 'unreadable', canUseSynced: false, canEnterPassword: true });
+    await expect(question('not it', asked.token)).rejects.toThrow(/doesn't open with that password/);
+    expect(vaultEngine.getCurrentPassword()).toBe(PASSWORD);
+
+    const answer = { token: asked.token, keep: 'remote' as const, password: NEW };
+    expect(await syncEngine.pull(b, { answer })).toEqual({ outcome: 'pulled' });
+    expect(vaultEngine.getCurrentPassword()).toBe(NEW);
+    expect(await theme()).toBe('after the change');
+    expect(await own()).toEqual(OF_B);
+    expect(await opens(b, PASSWORD)).toBe(false);
+    await open(b, NEW);
+    expect(await syncEngine.sync('auto', b)).toEqual({ outcome: 'unchanged' });
+  });
+
+  it('asks again when this vault has changes of its own, whatever the setting', async () => {
+    await setTheme('only here');
+    const first = await question();
+    const answer = { token: first.token, keep: 'remote' as const, password: NEW };
+    const second = await syncEngine.pull(b, { answer, policy: 'keep_remote' });
+    expect(second).toMatchObject({
+      outcome: 'question',
+      question: { remote: 'changed', localChanged: true, canUseSynced: true, canEnterPassword: false },
+    });
+    expect(await theme()).toBe('only here');
+    const { token } = (second as { question: { token: string } }).question;
+    expect(await syncEngine.pull(b, { answer: { ...answer, token } })).toEqual({ outcome: 'pulled' });
+    expect(await theme()).toBe('after the change');
+  });
+
+  it('a different vault stays refused, with its right password too', async () => {
+    const remote = path.join(root, 'remote', 'work.db');
+    const other = path.join(root, 'other.db');
+    vaultEngine.lock();
+    await vaultEngine.create(other, NEW);
+    vaultEngine.lock();
+    copyFileSync(other, remote);
+    copyFileSync(`${other}.salt`, `${remote}.salt`);
+    await open(b);
+    const { token } = await question();
+    await expect(question(NEW, token)).rejects.toThrow(/different vault/);
+    expect(vaultEngine.getCurrentPassword()).toBe(PASSWORD);
+  });
+
+  it('the app stopped at any step of that pull: one of the two passwords opens the vault', async () => {
+    const { token } = await question();
+    const left: Array<[string, string]> = [];
+    at = (step) => {
+      const dir = path.join(root, `stopped-${left.length}`);
+      cpSync(path.dirname(b), dir, { recursive: true });
+      left.push([step, path.join(dir, 'work.db')]);
+    };
+    await syncEngine.pull(b, { answer: { token, keep: 'remote', password: NEW } });
+    at = () => {};
+    const openedWith = new Set<string>();
+    for (const [step, dbPath] of left) {
+      const works: string[] = [];
+      for (const password of [PASSWORD, NEW]) if (await opens(dbPath, password)) works.push(password);
+      expect(works, step).toHaveLength(1);
+      openedWith.add(works[0]);
+      await open(dbPath, works[0]);
+      expect(await theme(), step).toBe(works[0] === NEW ? 'after the change' : 'from-a');
+      expect(await own(), step).toEqual(OF_B);
+    }
+    expect(openedWith.size).toBe(2);
   });
 });

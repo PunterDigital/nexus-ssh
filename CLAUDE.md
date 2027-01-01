@@ -128,7 +128,8 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
   mark, so a device knows its own uploads after a restart and sees when another one built on them.
   `compare()` gives the state of the synced copy and whether this vault changed; `decide()` turns that
   and the conflict setting into push / pull / ask / keep / nothing. Manual `push`/`pull` can come back
-  with `{ outcome: 'question' }`; the window shows `SyncQuestionDialog` and repeats the call with the
+  with `{ outcome: 'question' }` (a copy under a password changed on another device too: its new password is
+  typed in the dialog and only used for that sync, #7449); the window shows `SyncQuestionDialog` and repeats the call with the
   answer, which only counts for the same two versions (`token`). "This vault changed" is a digest of the
   user's tables and the salt (`vault/content-digest.ts`), not the file: a new table with user data must
   be added there, and a column the app writes by itself goes in `IGNORED_COLUMNS`.
@@ -215,8 +216,8 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
 - Master password change (#7449): Settings → General → Security (`vault/ChangePasswordDialog.tsx`).
   `security/change-password.ts` is the order of things, `vault/password-change.ts` the files: a copy
   (`<db>.new`) is rekeyed and checked, the old pair is kept as `.old`, then the copy and its salt are
-  renamed into place. Never rekey the open file: the salt is a second file, so a stop in between locks
-  people out. At unlock `finishPasswordChange` finds the salt that fits the typed password, and
+  renamed into place. Never rekey the open file: the salt is a second file, and the two belong
+  together. At unlock `finishPasswordChange` finds the salt that fits the typed password, and
   `settlePasswordChange` deletes the `.old` pair and this vault's `.bak` pair, only after the vault
   opened. File names are fixed, never matched by pattern; `.salt.old` goes last, it marks what is left to
   do. A hardware key is touched *before* anything changes, or its record goes. Write a salt by rename only.

@@ -43,6 +43,9 @@ const filesOf = (dbPath: string) => ({
 /** The copies a sync pull keeps of the vault it replaced (#5611). */
 export const pullBackups = (dbPath: string) => [`${dbPath}.bak`, `${dbPath}${VAULT_SALT_EXTENSION}.bak`];
 
+/** Where a salt waits for the vault file it belongs to. A pull uses it too, so an unlock can finish that. */
+export const nextSaltOf = (dbPath: string) => filesOf(dbPath).nextSalt;
+
 /** Endings of the files above, for a vault that is renamed or deleted (manage.ts). */
 export const PASSWORD_CHANGE_FILES = ['.new', `${VAULT_SALT_EXTENSION}.new`, '.old', `${VAULT_SALT_EXTENSION}.old`];
 
@@ -198,7 +201,7 @@ async function hasLeftovers(dbPath: string): Promise<boolean> {
 }
 
 /**
- * Before an unlock: when a password change was cut off, put the salt in place that makes `password`
+ * Before an unlock: when a password change (or a pull of one) was cut off, put the salt in place that makes `password`
  * open the vault. A password that fits nothing changes nothing.
  */
 export async function finishPasswordChange(

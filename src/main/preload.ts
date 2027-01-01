@@ -12,6 +12,7 @@ import type {
   PasswordOwner,
   KnownHostEntry,
   SSHCloseInfo,
+  SyncAnswer,
   SyncResult,
   UpdateStatus,
 } from '../shared/types';
@@ -279,9 +280,9 @@ const nexusAPI = {
       call('sync:configure', config),
     getConfig: () =>
       call('sync:get-config'),
-    push: (answer?: { token: string; keep: 'local' | 'remote' }) =>
+    push: (answer?: SyncAnswer) =>
       call<SyncResult>('sync:push', answer),
-    pull: (answer?: { token: string; keep: 'local' | 'remote' }) =>
+    pull: (answer?: SyncAnswer) =>
       call<SyncResult>('sync:pull', answer),
     getStatus: () =>
       call('sync:get-status'),

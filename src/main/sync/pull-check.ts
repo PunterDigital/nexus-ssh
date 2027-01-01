@@ -5,7 +5,8 @@
  * man-in-the-middle on plain FTP) can put any file there. They can't make one that opens
  * with the master password, but they could put garbage there (wiping the local vault) or an
  * older genuine copy (bringing back deleted credentials). So a pull:
- *   1. opens the download with the vault's own password first (garbage and foreign files fail),
+ *   1. opens the download with the vault's own password first, or with the one the user typed for
+ *      it after a change on another device (garbage and foreign files fail),
  *   2. refuses a different vault and an older copy (`sync_generation`, bumped on every push),
  *   3. writes this device's own sync settings, history and security events into the download,
  *      so no step is left after the swap that a lock or a crash could skip (#9073),
@@ -24,6 +25,7 @@ import {
   type VaultFileInfo,
 } from './sync-record';
 import type { DeviceSyncState, PulledState } from '../vault/index';
+import { nextSaltOf } from '../vault/password-change';
 
 export type { VaultFileInfo };
 
@@ -62,6 +64,8 @@ export interface PullFiles {
   remoteHash: string;
   /** What the local vault held when the pull was decided on (#7510). */
   localDigest?: string;
+  /** The download's own password, when it was changed on another device (#7449). */
+  remotePassword?: string;
 }
 
 const UNCHANGED = 'Your local vault was not changed.';
@@ -115,9 +119,10 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
     );
   }
 
+  const newPassword = files.remotePassword ?? password;
   let remote: VaultFileInfo & { digest: string };
   try {
-    remote = await vault.inspect(tmpDb, tmpSalt, password);
+    remote = await vault.inspect(tmpDb, tmpSalt, newPassword);
   } catch {
     throw new Error(
       "The synced vault doesn't open with this vault's password: it is damaged or not this " +
@@ -142,7 +147,7 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
   let device = await readDevice();
   for (;;) {
     stillOpen();
-    await vault.prepare(tmpDb, tmpSalt, password, { record, generation, device });
+    await vault.prepare(tmpDb, tmpSalt, newPassword, { record, generation, device });
     // Something may have been added here in the meantime: take that along too.
     const now = await readDevice();
     if (JSON.stringify(now) === JSON.stringify(device)) break;
@@ -162,6 +167,7 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
   vault.lock();
   const bakDb = dbPath + '.bak';
   const bakSalt = saltPath + '.bak';
+  const nextSalt = nextSaltOf(dbPath);
   // Either side may have no .salt (a hardware-key vault has none, #5885): only what exists
   // is backed up, swapped and restored.
   const localSalt = await exists(saltPath);
@@ -175,12 +181,15 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
   }
 
   try {
-    // rename() replaces the target in one step; the old files stay in .bak.
-    if (remoteSalt) await fs.rename(tmpSalt, saltPath);
+    // rename() replaces the target in one step; the old files stay in .bak. The new salt waits next
+    // to the vault: stopped in between, the next unlock finds the one that fits (#7449).
+    if (remoteSalt) await fs.rename(tmpSalt, nextSalt);
     await fs.rename(tmpDb, dbPath);
-    await reopen(password);
+    if (remoteSalt) await fs.rename(nextSalt, saltPath);
+    await reopen(newPassword);
   } catch (err) {
     await fs.copyFile(bakDb, dbPath);
+    await fs.rm(nextSalt, { force: true });
     if (localSalt) await fs.copyFile(bakSalt, saltPath);
     else await fs.rm(saltPath, { force: true });
     await reopen(password);

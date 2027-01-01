@@ -186,6 +186,16 @@ export interface SyncHistoryEvent {
   details: string;
 }
 
+/**
+ * What the user chose. `password`: the synced copy's own, when it was changed on another device
+ * (#7449). It only counts for this one sync.
+ */
+export interface SyncAnswer {
+  token: string;
+  keep: 'local' | 'remote';
+  password?: string;
+}
+
 /** Asked before a manual sync replaces changes (#7510). */
 export interface SyncQuestion {
   /** The button that was used. */
@@ -196,6 +206,8 @@ export interface SyncQuestion {
   localChanged: boolean;
   /** The synced copy can replace this vault (not when it doesn't open, or is another vault). */
   canUseSynced: boolean;
+  /** It doesn't open with this vault's password, but it may with the password of another device. */
+  canEnterPassword: boolean;
   /** Stands for both sides as they were when this was asked; an answer only counts for these. */
   token: string;
 }
