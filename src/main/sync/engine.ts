@@ -298,7 +298,12 @@ class SyncEngine {
    * Compare the vault with the synced copy, decide (sync-record.ts), and push, pull, ask or leave
    * it. One at a time: the next one waits, and all of them wait for the upload after a lock.
    */
-  async sync(request: SyncRequest, vaultPath: string, options: SyncOptions = {}): Promise<SyncResult> {
+  sync(request: SyncRequest, vaultPath: string, options: SyncOptions = {}): Promise<SyncResult> {
+    return this.alone(() => this.syncNow(request, vaultPath, options));
+  }
+
+  /** Run `task` while no sync runs: the next one waits for it. */
+  async alone<T>(task: () => Promise<T>): Promise<T> {
     const previous = this.running;
     // Only one that is on its way already: a later one waits for this sync.
     const lockPush = this.lockPush;
@@ -306,7 +311,7 @@ class SyncEngine {
     const work = (async () => {
       await previous;
       await lockPush;
-      return this.syncNow(request, vaultPath, options);
+      return task();
     })();
     this.running = work.catch(() => {});
     try {

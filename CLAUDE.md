@@ -212,6 +212,16 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
     without details on the lock screen, with them once unlocked. SFTP and S3 fail after 30 s of silence.
   - Released builds have no Reload or developer tools (`app-menu.ts`, `devTools: !app.isPackaged`).
   E2E: `lock-sessions.spec.ts`.
+- Master password change (#7449): Settings → General → Security (`vault/ChangePasswordDialog.tsx`).
+  `security/change-password.ts` is the order of things, `vault/password-change.ts` the files: a copy
+  (`<db>.new`) is rekeyed and checked, the old pair is kept as `.old`, then the copy and its salt are
+  renamed into place. Never rekey the open file: the salt is a second file, so a stop in between locks
+  people out. At unlock `finishPasswordChange` finds the salt that fits the typed password, and
+  `settlePasswordChange` deletes the `.old` pair and this vault's `.bak` pair, only after the vault
+  opened. File names are fixed, never matched by pattern; `.salt.old` goes last, it marks what is left to
+  do. A hardware key is touched *before* anything changes, or its record goes. Write a salt by rename only.
+  Tests stop and fail it at every file step (`tests/unit/change-password.test.ts`, plain SQLite that
+  remembers its key: `tests/fixtures/plain-sqlcipher.ts`); a new step is covered by itself.
 - Lock screen (#2366): `LockScreen` + `CreateVaultDialog` share `vault/LockLayout.tsx` (backdrop that
   scrolls when the window is short, card, logo, error). `Button` defaults to `secondary`: pass
   `variant="primary"` for the main action.

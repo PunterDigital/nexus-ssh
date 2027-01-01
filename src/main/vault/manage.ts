@@ -8,6 +8,7 @@
 import path from 'path';
 import { promises as fs } from 'fs';
 import { VAULT_FILE_EXTENSION, VAULT_SALT_EXTENSION } from '../../shared/constants';
+import { PASSWORD_CHANGE_FILES } from './password-change';
 
 /** Where a vault's files live and how to throw them away. */
 export interface VaultFileContext {
@@ -42,6 +43,9 @@ const DB_COMPANIONS = ['-journal', '-wal', '-shm'];
 
 /** The copies a sync pull keeps of the vault it replaced (#5611): `<name>.db.bak`, `<name>.db.salt.bak`. */
 const PULL_BACKUPS = ['.bak', `${VAULT_SALT_EXTENSION}.bak`];
+
+/** All that can sit next to a vault. A password change that was cut off is finished at the next unlock (#7449). */
+const EXTRA_FILES = [...PULL_BACKUPS, ...PASSWORD_CHANGE_FILES];
 
 /**
  * Turn a vault name into a safe filename while preserving spaces and
@@ -111,7 +115,7 @@ function vaultFilePairs(vaultPath: string, name: string, ctx: VaultFileContext):
     [vaultPath, target, true],
     [vaultPath + VAULT_SALT_EXTENSION, target + VAULT_SALT_EXTENSION, true],
     ...DB_COMPANIONS.map((s): [string, string, boolean] => [vaultPath + s, target + s, true]),
-    ...PULL_BACKUPS.map((s): [string, string, boolean] => [vaultPath + s, target + s, true]),
+    ...EXTRA_FILES.map((s): [string, string, boolean] => [vaultPath + s, target + s, true]),
   ];
   for (const store of ctx.sideStores) {
     const from = store.fileNames(vaultPath);

@@ -18,6 +18,7 @@ import { useUpdateStore } from '../../stores/update-store';
 import { Button, Card, Checkbox, Input, RadioGroup, Select, Switch, cx, type RadioOption } from '../ui';
 import { NexusLogo } from '../vault/LockLayout';
 import { PinUnlockControls } from '../vault/PinSetupDialog';
+import { ChangePasswordControl } from '../vault/ChangePasswordDialog';
 import { ThemeCard } from './ThemeCard';
 import { SyncSettingsView } from '../sync/SyncSettingsView';
 import {
@@ -351,6 +352,12 @@ export const SettingsPanel: React.FC = () => {
                       onSave={(v) => updateSetting('clipboardClearTimeout', v)}
                     />
                   )}
+                </SettingRow>
+                <SettingRow
+                  label="Master password"
+                  description="Change the password that opens this vault. Its old backups are deleted."
+                >
+                  <ChangePasswordControl />
                 </SettingRow>
                 <SettingRow
                   label="PIN unlock"

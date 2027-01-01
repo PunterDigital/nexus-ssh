@@ -8,6 +8,7 @@ import type {
   HostLoginDraft,
   Identity,
   IdentityInput,
+  PasswordChangeResult,
   PasswordOwner,
   KnownHostEntry,
   SSHCloseInfo,
@@ -60,8 +61,9 @@ const nexusAPI = {
     /** Changes each time main closed the open sessions. */
     sessionEpoch: () =>
       call<number>('vault:session-epoch'),
-    changePassword: (oldPassword: string, newPassword: string) =>
-      call('vault:change-password', oldPassword, newPassword),
+    /** `prfOutput`: what the hardware key answered, to keep it working with the new password. */
+    changePassword: (oldPassword: string, newPassword: string, prfOutput?: string) =>
+      call<PasswordChangeResult>('vault:change-password', oldPassword, newPassword, prfOutput),
     /** Rename a locked vault's files (and its unlock data). Resolves to the new path. */
     rename: (vaultPath: string, newName: string) =>
       call<string>('vault:rename', vaultPath, newName),

@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
 import fs, { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SecurityEvent } from '../../src/shared/security-events';
+import { usePlainSqlcipher } from '../fixtures/plain-sqlcipher';
 
 // A pull replaces the whole vault file, but each device keeps its own sync settings, sync history and
 // security events, also when the vault locks or the app stops halfway (#9073). Real vault engine, sync
@@ -17,42 +16,7 @@ vi.mock('../../src/main/kdf', async (original) => ({
     createHash('sha256').update(password).update(salt).digest(),
 }));
 
-type Done = (err: Error | null, result?: unknown) => void;
-class PlainDatabase {
-  private db!: DatabaseSync;
-  constructor(file: string, ...rest: unknown[]) {
-    const done = rest.at(-1) as Done;
-    queueMicrotask(() => this.answer(done, () => void (this.db = new DatabaseSync(file))));
-  }
-  run = (sql: string, params: SQLInputValue[], done: Done) =>
-    // Without encryption there is no key to set.
-    this.answer(done, () => (/^PRAGMA (key|cipher_|kdf_)/.test(sql) ? undefined : this.db.prepare(sql).run(...params)));
-  get = (sql: string, params: SQLInputValue[], done: Done) =>
-    this.answer(done, () => this.db.prepare(sql).get(...params));
-  all = (sql: string, params: SQLInputValue[], done: Done) =>
-    this.answer(done, () => this.db.prepare(sql).all(...params));
-  exec = (sql: string, done: Done) => this.answer(done, () => this.db.exec(sql));
-  close = (done?: Done) => this.answer(done ?? (() => {}), () => this.db.close());
-  private answer(done: Done, work: () => unknown): void {
-    let result: unknown;
-    try {
-      result = work();
-    } catch (err) {
-      done(err as Error);
-      return;
-    }
-    done(null, result);
-  }
-}
-const load = createRequire(import.meta.url);
-const sqlcipher = load.resolve('@journeyapps/sqlcipher');
-load.cache[sqlcipher] = {
-  id: sqlcipher,
-  filename: sqlcipher,
-  loaded: true,
-  exports: { Database: PlainDatabase, OPEN_READONLY: 1 },
-} as unknown as NodeJS.Module;
-
+usePlainSqlcipher();
 const { vaultEngine } = await import('../../src/main/vault');
 const { syncEngine } = await import('../../src/main/sync/engine');
 

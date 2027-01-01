@@ -30,7 +30,7 @@ vi.mock('../../src/main/vault/crud', () => ({}));
 vi.mock('../../src/main/ssh', () => ({ sshManager: {} }));
 vi.mock('../../src/main/sftp', () => ({ sftpManager: {} }));
 vi.mock('../../src/main/security', () => ({ securityManager: {} }));
-vi.mock('../../src/main/hardware-key/index', () => ({ getStoreDir: () => '/keys' }));
+vi.mock('../../src/main/hardware-key/index', () => ({ getStoreDir: () => '/keys', hardwareKeyManager: {} }));
 vi.mock('fs', async (original) => {
   const real = await original<typeof import('fs')>();
   return { ...real, promises: { ...real.promises, mkdir: async () => undefined } };

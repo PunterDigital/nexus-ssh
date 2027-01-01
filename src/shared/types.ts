@@ -204,6 +204,19 @@ export type SyncResult =
   | { outcome: 'pushed' | 'pulled' | 'unchanged' | 'kept' }
   | { outcome: 'question'; question: SyncQuestion };
 
+/** How a master password change ended, once the new password is in use (#7449). */
+export interface PasswordChangeResult {
+  /** The vault was locked meanwhile, or couldn't be opened again by itself. */
+  locked: boolean;
+  /** Hardware key unlock: not set up, still on, turned off, or off because it couldn't be stored. */
+  hardwareKey: 'none' | 'on' | 'off' | 'failed';
+  /** Some old backups are still there; the next unlock tries again. */
+  oldBackupsLeft: boolean;
+  /** Whether the synced copy has the new password too. `off`: sync isn't set up. */
+  sync: 'off' | 'pushed' | 'failed';
+  syncError?: string;
+}
+
 // --- Sync Backend Types ---
 
 export interface BackendConfig {
