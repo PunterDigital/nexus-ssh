@@ -39,6 +39,8 @@ async function getDefaultVaultDir(): Promise<string> {
 }
 
 interface SetupPayload {
+  /** The vault the key was touched for. */
+  vaultPath?: string;
   credentialId: string;
   prfSalt: string;
   prfOutput: string; // base64
@@ -95,15 +97,24 @@ export function registerHardwareKeyHandlers(): void {
   // Add a hardware key to an already-unlocked, password-protected vault.
   // Wraps the live DEK from the vault engine.
   ipcMain.handle(IPC.HWKEY_SETUP, async (_event, payload: SetupPayload) => {
+    let dbKey: Buffer | null = null;
     try {
       if (!vaultEngine.isUnlocked()) {
         throw new Error('Vault must be unlocked before adding a hardware key.');
       }
+      const asked = payload.vaultPath ?? vaultEngine.getVaultPath();
+      // This can take some seconds, and the vault can be locked or its key changed meanwhile.
+      await hardwareKeyManager.requireStorage();
       const vaultPath = vaultEngine.getVaultPath();
-      const dbKey = vaultEngine.getDbKey();
-      if (!vaultPath || !dbKey) {
-        throw new Error('Vault is not in a state that can register a hardware key.');
+      const openKey = vaultEngine.getDbKey();
+      if (!vaultPath || !openKey || vaultPath !== asked) {
+        throw new Error('The vault was locked. No hardware key was added.');
       }
+      // Its record is the only way into a vault without a master password: never replace that one.
+      if (!hardwareKeyManager.hasPassword(vaultPath)) {
+        throw new Error("This vault opens with a hardware key only, so another one can't be added.");
+      }
+      dbKey = Buffer.from(openKey);
 
       const prfOutput = Buffer.from(payload.prfOutput, 'base64');
       try {
@@ -125,6 +136,8 @@ export function registerHardwareKeyHandlers(): void {
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (dbKey) zeroBuffer(dbKey);
     }
   });
 
@@ -210,18 +223,25 @@ export function registerHardwareKeyHandlers(): void {
   });
 
   // ── HWKEY_REMOVE ────────────────────────────────────────────
-  ipcMain.handle(IPC.HWKEY_REMOVE, async (_event, vaultPath: string) => {
+  // Only from the open vault, and only with the master password: that is what has to open it
+  // from then on, and it may have been opened with the key or a PIN.
+  ipcMain.handle(IPC.HWKEY_REMOVE, async (_event, vaultPath: string, password: string) => {
     try {
-      const recordId = await hardwareKeyManager.findRecord(vaultPath);
-      if (!recordId) return ok(null);
-      const info = await hardwareKeyManager.getCredentialInfo(recordId);
-      if (info?.passwordless) {
+      if ((await hardwareKeyManager.findRecord(vaultPath)) === null) return ok(null);
+      if (!hardwareKeyManager.hasPassword(vaultPath)) {
         throw new Error(
           'Cannot remove the hardware key from a passwordless vault — there would be no way left to unlock it. Set a master password first.',
         );
       }
+      if (vaultEngine.getVaultPath() !== vaultPath) throw new Error('Unlock the vault before removing its hardware key.');
+      const fits = await vaultEngine.isPassword(String(password ?? ''));
+      if (vaultEngine.getVaultPath() !== vaultPath) throw new Error('The vault was locked. The hardware key was not removed.');
+      if (!fits) {
+        await recordFailedUnlock(vaultPath);
+        throw new Error('The master password is wrong.');
+      }
       await hardwareKeyManager.removeForVault(vaultPath);
-      if (vaultEngine.getVaultPath() === vaultPath) await recordSecurityEvent('hardware_key_removed');
+      await recordSecurityEvent('hardware_key_removed');
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

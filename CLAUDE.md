@@ -229,6 +229,10 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
 - Lock screen (#2366): `LockScreen` + `CreateVaultDialog` share `vault/LockLayout.tsx` (backdrop that
   scrolls when the window is short, card, logo, error). `Button` defaults to `secondary`: pass
   `variant="primary"` for the main action.
+- Hardware key next to a master password (#9104): Settings → General → Security (`vault/HardwareKeyControls.tsx`).
+  Removing asks for the master password, because that has to open the vault from then on. A vault without a `.salt`
+  opens with its key only: no second key, and no removing. Whether there is a password is read from the `.salt`,
+  not from the record.
 - PIN unlock (#2653): Settings → General → Security → "PIN unlock" (`PinUnlockControls` +
   `PinSetupDialog`) for the open vault. Main (`src/main/vault/pin-unlock.ts`, no Electron imports,
   unit-tested; `ipc/pin-handlers.ts`) wraps the vault key *and* the master password (so a sync pull

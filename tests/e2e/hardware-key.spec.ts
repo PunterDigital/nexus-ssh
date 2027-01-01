@@ -89,7 +89,7 @@ test('hardware key: a passwordless vault unlocks with its PRF output after a res
   expect(await page.evaluate(() => window.nexus.vault.current())).toBe(vaultPath);
 
   // A passwordless vault's only key can't be removed.
-  await expect(page.evaluate((p) => window.nexus.hardwareKey.remove(p), vaultPath)).rejects.toThrow(
+  await expect(page.evaluate((p) => window.nexus.hardwareKey.remove(p, ''), vaultPath)).rejects.toThrow(
     'Cannot remove the hardware key from a passwordless vault',
   );
 

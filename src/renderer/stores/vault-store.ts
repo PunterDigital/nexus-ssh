@@ -55,7 +55,8 @@ export interface VaultActions {
   unlockWithHardwareKey: (vaultPath: string) => Promise<void>;
   /** PIN quick-unlock (#2653). Errors are thrown for the PIN form to show, not kept in `error`. */
   unlockWithPin: (vaultPath: string, pin: string) => Promise<void>;
-  enrollHardwareKey: (displayName: string) => Promise<void>;
+  /** Add a hardware key to the open vault at `vaultPath`. Touches the key first; a failure changes nothing. */
+  enrollHardwareKey: (vaultPath: string, displayName: string) => Promise<void>;
 
   // Load all data after unlock
   loadAll: () => Promise<void>;
@@ -221,9 +222,10 @@ export const useVaultStore = create<VaultState & VaultActions>()((set, get) => (
     }
   },
 
-  enrollHardwareKey: async (displayName: string) => {
+  enrollHardwareKey: async (vaultPath: string, displayName: string) => {
     const enroll = await webauthnPrf.enroll(displayName);
     await window.nexus.hardwareKey.setup({
+      vaultPath,
       credentialId: enroll.credentialId,
       prfSalt: enroll.prfSalt,
       prfOutput: enroll.prfOutput,

@@ -19,6 +19,7 @@ import { Button, Card, Checkbox, Input, RadioGroup, Select, Switch, cx, type Rad
 import { NexusLogo } from '../vault/LockLayout';
 import { PinUnlockControls } from '../vault/PinSetupDialog';
 import { ChangePasswordControl } from '../vault/ChangePasswordDialog';
+import { HardwareKeyControls } from '../vault/HardwareKeyControls';
 import { ThemeCard } from './ThemeCard';
 import { SyncSettingsView } from '../sync/SyncSettingsView';
 import {
@@ -364,6 +365,12 @@ export const SettingsPanel: React.FC = () => {
                   description="Unlock this vault with a 4–8 digit PIN until Nexus quits. After 5 wrong PINs you need your master password or hardware key."
                 >
                   <PinUnlockControls />
+                </SettingRow>
+                <SettingRow
+                  label="Hardware key"
+                  description="Unlock this vault by touching a security key. If it has a master password, that keeps working, so a lost key doesn't lock you out."
+                >
+                  <HardwareKeyControls />
                 </SettingRow>
               </SettingsGroup>
 

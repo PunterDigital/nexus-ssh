@@ -89,7 +89,9 @@ const nexusAPI = {
         passwordless: boolean;
         userVerification: 'preferred' | 'discouraged';
       }>('hwkey:get-info', vaultPath),
+    /** Add a key to the open vault, which has to be the one at `vaultPath` if that is given. */
     setup: (payload: {
+      vaultPath?: string;
       credentialId: string;
       prfSalt: string;
       prfOutput: string;
@@ -108,7 +110,8 @@ const nexusAPI = {
     }) => call<string>('hwkey:create-passwordless', payload),
     unlock: (payload: { vaultPath: string; prfOutput: string }) =>
       call<string>('hwkey:unlock', payload),
-    remove: (vaultPath: string) => call('hwkey:remove', vaultPath),
+    /** Remove the key from the open vault. Its master password has to open it from then on. */
+    remove: (vaultPath: string, password: string) => call('hwkey:remove', vaultPath, password),
   },
 
   // ── PIN quick-unlock (#2653) ──────────────────────────────
