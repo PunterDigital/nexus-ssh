@@ -27,7 +27,7 @@ vi.mock('electron', () => ({
 vi.mock('../../src/main/vault/crud', () => ({
   findKnownHost: async (hostname: string, port: number) =>
     fake.known.filter((k) => k.hostname === hostname && k.port === port),
-  upsertKnownHost: async (e: {
+  replaceKnownHost: async (e: {
     hostname: string;
     port: number;
     key_type: string;

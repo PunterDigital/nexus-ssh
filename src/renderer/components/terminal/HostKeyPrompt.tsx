@@ -12,6 +12,13 @@ interface HostKeyPromptProps {
   onRespond: (response: HostKeyVerification) => void;
 }
 
+const Fingerprint: React.FC<{ label: string; value: string }> = ({ label, value }) => (
+  <div className="mt-4 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2">
+    <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">{label}</div>
+    <div className="mt-1 break-all font-mono text-xs text-[var(--color-text-primary)]">{value}</div>
+  </div>
+);
+
 export const HostKeyPrompt: React.FC<HostKeyPromptProps> = ({
   prompt,
   onRespond,
@@ -77,15 +84,23 @@ export const HostKeyPrompt: React.FC<HostKeyPromptProps> = ({
             </div>
           )}
 
-          {/* Fingerprint */}
-          <div className="mt-4 rounded border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-3 py-2">
-            <div className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
-              {prompt.keyType} key fingerprint
-            </div>
-            <div className="mt-1 break-all font-mono text-xs text-[var(--color-text-primary)]">
-              {prompt.fingerprint}
-            </div>
-          </div>
+          {/* What was saved, then what the server shows now */}
+          {prompt.saved.map((saved) => (
+            <Fingerprint
+              key={saved.keyType + saved.fingerprint}
+              label={`Saved ${saved.keyType} key fingerprint`}
+              value={saved.fingerprint}
+            />
+          ))}
+          <Fingerprint
+            label={`${isChanged ? 'New ' : ''}${prompt.keyType} key fingerprint`}
+            value={prompt.fingerprint}
+          />
+          {isChanged && (
+            <p className="mt-3 text-xs text-[var(--color-text-secondary)]">
+              “Always Accept” saves the new key in place of the old one.
+            </p>
+          )}
         </div>
 
         {/* Actions */}

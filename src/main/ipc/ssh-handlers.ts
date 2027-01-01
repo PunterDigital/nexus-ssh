@@ -5,6 +5,7 @@
 import { ipcMain } from 'electron';
 import { v4 as uuidv4 } from 'uuid';
 import { IPC } from '../../shared/constants';
+import type { ConnectedSession, ResolvedCredentials } from '../../shared/types';
 import { sshManager, HANDSHAKE_TIMEOUT_MS } from '../ssh/index';
 import { createHostVerifier, hostKeyPrompter } from '../ssh/host-key';
 import * as crud from '../vault/crud';
@@ -21,6 +22,14 @@ function fail(error: string) {
 
 export const LOCKED_WHILE_CONNECTING =
   'The vault was locked while this connection was opening, so it was closed. Connect again.';
+
+/** What the window keeps of a session: its id and the address it really went to (#7496). */
+const connected = (id: string, { hostname, port, username }: ResolvedCredentials): ConnectedSession => ({
+  id,
+  hostname,
+  port,
+  username,
+});
 
 /** Note the connection on the host. A vault that was locked meanwhile can't be written. */
 async function noteConnected(hostId: string): Promise<void> {
@@ -68,7 +77,7 @@ export function registerSSHHandlers(): void {
       // 6. Update last_connected timestamp
       await noteConnected(hostId);
 
-      return ok(sessionId);
+      return ok(connected(sessionId, credentials));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -104,7 +113,7 @@ export function registerSSHHandlers(): void {
         return fail(LOCKED_WHILE_CONNECTING);
       }
       await noteConnected(target.hostId);
-      return ok(sessionId);
+      return ok(connected(sessionId, credentials));
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }

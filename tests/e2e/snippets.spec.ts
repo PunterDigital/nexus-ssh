@@ -446,10 +446,53 @@ test('"Run on connect" snippets are typed into a terminal when it connects', asy
 
   // Opening the host again reuses the connected tab and doesn't run it again.
   await nav('Hosts').click();
-  await page.getByRole('button', { name: new RegExp(SERVER_LABEL) }).first().click();
+  // In main: the tab's own "Close" button has the server's name too.
+  await main().getByRole('button', { name: new RegExp(SERVER_LABEL) }).first().click();
   await page.waitForTimeout(500);
   expect(ranCount()).toBe(1);
+  await expect(page.getByRole('tab', { name: new RegExp(SERVER_LABEL) })).toHaveCount(1);
   await nav('Snippets').click();
+});
+
+test('an edited host: its open session keeps its own address, and a new one goes to the new address', async () => {
+  const other = await startTestServer({ root: remoteDir });
+  try {
+    await nav('Hosts').click();
+    await main().getByRole('button', { name: `More actions for ${SERVER_LABEL}` }).click();
+    await page.getByRole('menuitem', { name: /^Edit/ }).click();
+    await page.getByPlaceholder('22').fill(String(other.port));
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(
+      page.getByText(`still has an open session on ${server.username}@${server.host}:${server.port}`),
+    ).toBeVisible();
+
+    // The open session is still on the first server, and the snippet says and uses that (#7496).
+    await nav('Snippets').click();
+    await snippetItem(AUTO_RUN).getByRole('button').first().click();
+    const dialog = page.getByRole('dialog', { name: `Run "${AUTO_RUN}"?` });
+    await expect(dialog.locator('pre')).toHaveText(`echo auto-${server.username}-${server.port}`);
+    await dialog.getByRole('button', { name: 'Run in Session' }).click();
+    await expect.poll(() => server.commands.at(-1)).toBe(`echo auto-${server.username}-${server.port}`);
+    expect(other.openConnections()).toBe(0);
+
+    // Opening the host again doesn't go back to that tab: it connects to the new address.
+    await nav('Hosts').click();
+    await main().getByRole('button', { name: new RegExp(SERVER_LABEL) }).first().click();
+    await page
+      .getByRole('button', { name: 'Accept Once' })
+      .click({ timeout: 5_000 })
+      .catch(() => {});
+    await expect
+      .poll(() => other.commands, { timeout: 30_000 })
+      .toEqual([`echo auto-${other.username}-${other.port}`]);
+    const tabs = page.getByRole('tablist', { name: 'Open sessions' }).getByRole('tab', { name: new RegExp(SERVER_LABEL) });
+    await expect(tabs).toHaveCount(2);
+    await page.getByRole('button', { name: `Close ${SERVER_LABEL}` }).last().click();
+    await expect(tabs).toHaveCount(1);
+    await nav('Snippets').click();
+  } finally {
+    await other.close();
+  }
 });
 
 test('at 4K the list and dialogs still fit', async () => {

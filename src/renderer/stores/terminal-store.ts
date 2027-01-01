@@ -1,8 +1,9 @@
 import { create } from 'zustand';
-import type { SSHCloseInfo, SSHSession } from '../../shared/types';
+import type { ConnectedSession, SSHCloseInfo, SSHSession } from '../../shared/types';
 import { setCachedTerminalPrefs } from '../lib/terminal-options';
 import { planAutoRun, skippedMessage } from '../lib/snippet-auto-run';
 import { ReconnectLoop, type ReconnectState } from '../lib/reconnect';
+import { wentToHost } from '../lib/host-address';
 
 // ============================================================
 // Terminal Store — manages SSH sessions and terminal tabs
@@ -63,19 +64,16 @@ export interface TerminalActions {
  * Types the vault's "Run on connect" snippets into a terminal that just connected (#2673), and
  * names any it had to skip in a toast. Only terminal tabs: SFTP sessions have no shell.
  */
-async function runOnConnectSnippets(sessionId: string, hostId: string, hostLabel: string): Promise<void> {
+async function runOnConnectSnippets(session: ConnectedSession, hostLabel: string): Promise<void> {
   const { useVaultStore } = await import('./vault-store');
-  const { snippets, hosts, groups } = useVaultStore.getState();
-  const host = hosts.find((h) => h.id === hostId);
-  // A host without a username connects with its group's default one.
-  const group = host?.group_id ? groups.find((g) => g.id === host.group_id) : undefined;
-  const plan = planAutoRun(snippets, {
-    hostname: host?.hostname,
-    username: host?.username || group?.default_username || undefined,
-    port: host?.port,
+  const { id, hostname, port, username } = session;
+  const plan = planAutoRun(useVaultStore.getState().snippets, {
+    hostname,
+    port,
+    username: username || undefined,
   });
   // One at a time, so the lines reach the shell in order.
-  for (const line of plan.lines) await window.nexus.ssh.write(sessionId, `${line}\n`);
+  for (const line of plan.lines) await window.nexus.ssh.write(id, `${line}\n`);
   const skipped = skippedMessage(plan.skipped, hostLabel);
   if (skipped) {
     const { useUIStore } = await import('./ui-store');
@@ -125,13 +123,15 @@ export const useTerminalStore = create<TerminalState & TerminalActions>()((set, 
     const colour = host?.colour ?? null;
     const hostname = host?.hostname ?? '';
 
-    // Check if there's already a connected (or reconnecting) tab for this host
+    // Check if there's already a connected (or reconnecting) tab for this host. One that went to
+    // an address the host no longer has stays as it is, next to a new one (#7496).
     const existingTab = get().tabs.find(
       (t) => t.type === 'terminal' && get().sessions.find(
         (s) =>
           s.id === t.sessionId &&
           s.hostId === hostId &&
-          (s.connected || reconnectLoops.has(s.id)),
+          (s.connected || reconnectLoops.has(s.id)) &&
+          (!host || wentToHost(s, host, vaultStore.groups)),
       ),
     );
     if (existingTab) {
@@ -172,13 +172,14 @@ export const useTerminalStore = create<TerminalState & TerminalActions>()((set, 
     // Kick off the real connection in the background
     (async () => {
       try {
-        const realSessionId = (await window.nexus.ssh.connect(hostId)) as string;
+        const session = await window.nexus.ssh.connect(hostId);
+        const realSessionId = session.id;
 
         // Swap the temp ID for the real one on both the session and the tab
         set((state) => ({
           sessions: state.sessions.map((s) =>
             s.id === tempId
-              ? { ...s, id: realSessionId, connected: true, status: 'connected' }
+              ? { ...s, ...session, connected: true, status: 'connected' }
               : s,
           ),
           tabs: state.tabs.map((t) =>
@@ -188,7 +189,7 @@ export const useTerminalStore = create<TerminalState & TerminalActions>()((set, 
             state.activeSessionId === tempId ? realSessionId : state.activeSessionId,
         }));
         // The shell is open once ssh.connect resolves: type the "Run on connect" snippets.
-        await runOnConnectSnippets(realSessionId, hostId, label).catch((err) =>
+        await runOnConnectSnippets(session, label).catch((err) =>
           console.error('[store] run-on-connect snippets failed:', err),
         );
       } catch (err) {
@@ -216,7 +217,11 @@ export const useTerminalStore = create<TerminalState & TerminalActions>()((set, 
     // Check if there's already an SFTP tab for this host
     const existingTab = get().tabs.find(
       (t) => t.type === 'sftp' && get().sessions.find(
-        (s) => s.id === t.sessionId && s.hostId === hostId && s.connected,
+        (s) =>
+          s.id === t.sessionId &&
+          s.hostId === hostId &&
+          s.connected &&
+          (!host || wentToHost(s, host, vaultStore.groups)),
       ),
     );
     if (existingTab) {
@@ -255,12 +260,13 @@ export const useTerminalStore = create<TerminalState & TerminalActions>()((set, 
     // Establish the SSH connection in the background
     (async () => {
       try {
-        const realSessionId = (await window.nexus.ssh.connect(hostId)) as string;
+        const session = await window.nexus.ssh.connect(hostId);
+        const realSessionId = session.id;
 
         set((state) => ({
           sessions: state.sessions.map((s) =>
             s.id === tempId
-              ? { ...s, id: realSessionId, connected: true, status: 'connected' }
+              ? { ...s, ...session, connected: true, status: 'connected' }
               : s,
           ),
           tabs: state.tabs.map((t) =>
@@ -434,7 +440,8 @@ export const useTerminalStore = create<TerminalState & TerminalActions>()((set, 
     endReconnect(sessionId);
     const loop = new ReconnectLoop({
       connect: async () => {
-        await window.nexus.ssh.reconnect(sessionId);
+        // It connects to where the host points now.
+        get().updateSession(sessionId, await window.nexus.ssh.reconnect(sessionId));
       },
       onChange: (state) => {
         if (state === null) {
