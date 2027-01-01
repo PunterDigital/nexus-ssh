@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Hardware-key records by vault path (#5902). Up to v0.6.0 a vault's hardware-key unlock data
 // was `hwkey-store/<file name>.hwkey`, so two vaults with the same file name in different folders
@@ -67,7 +68,7 @@ test.afterEach(async () => {
 });
 
 test.afterAll(() => {
-  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+  removeDirs(...roots);
 });
 
 test('two vaults with the same file name in different folders keep their own hardware keys', async () => {

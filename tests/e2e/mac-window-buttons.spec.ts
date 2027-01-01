@@ -5,9 +5,10 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // macOS draws the window's close/minimise/zoom buttons over the app's own header (#6149):
 // the header leaves room for them, gives it back in full screen, and moves the window.
@@ -23,7 +24,7 @@ let app: ElectronApplication | undefined;
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 const logoLeft = (page: Page) =>

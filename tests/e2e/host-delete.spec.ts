@@ -1,8 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Deleting a host (#3098): from the card's "More actions" menu and from the Edit host dialog,
 // with a confirmation that can be cancelled. A connected host's tab is closed with it. The host
@@ -48,8 +49,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  rmSync(userDataDir, { recursive: true, force: true });
-  rmSync(remoteDir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 const main = () => page.locator('main');

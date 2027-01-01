@@ -5,10 +5,11 @@ import {
   type ElectronApplication,
 } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // The core flow against a throwaway local SSH/SFTP server (never a real host), with an
 // isolated profile: add a host, run a command in a terminal, then download a file over SFTP.
@@ -34,8 +35,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, localDir, remoteDir])
-    rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, localDir, remoteDir);
 });
 
 test('add a host, run a command in the terminal, then download a file over SFTP', async () => {

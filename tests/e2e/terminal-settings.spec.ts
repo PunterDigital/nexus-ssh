@@ -1,8 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #2662: Settings → Terminal applies to terminal sessions: new ones start with the saved values,
 // open ones update when a value changes. GPU acceleration off means xterm's DOM renderer, whose
@@ -23,7 +24,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 async function openTerminalSettings(): Promise<void> {

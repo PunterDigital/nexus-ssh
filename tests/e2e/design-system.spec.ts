@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #2364: the design-system gallery (#design-system) shows every primitive. Drive the primitives
 // with the keyboard like a user would, and check that switching themes changes colours only.
@@ -22,7 +23,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await app?.close();
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 test('tabs: arrow keys move the selection and skip disabled tabs', async () => {

@@ -1,8 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #5663: leaving the terminal view unmounted every xterm, and coming back rebuilt it and
 // replayed the session's whole history from main (which grew without limit). Now the
@@ -24,7 +25,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 test('after a big output, the terminal survives a trip to SFTP and back without a rebuild; split UTF-8 renders whole', async () => {

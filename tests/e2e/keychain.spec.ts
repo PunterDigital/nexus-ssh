@@ -7,9 +7,10 @@ import {
   type Page,
 } from '@playwright/test';
 import { createHash, createPublicKey, generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Keychain on the design system (#2367): empty state, generate (with validation), details
 // (fingerprint, public key, copy, hidden private key), delete through a confirm dialog, and
@@ -65,7 +66,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 const main = () => page.locator('main');

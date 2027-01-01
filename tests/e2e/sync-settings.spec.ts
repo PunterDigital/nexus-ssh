@@ -5,9 +5,10 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Settings → Vault Sync (#2367): configure the local-folder backend, change the schedule, and
 // the settings survive leaving the view and restarting the app; a push lands in the folder and
@@ -27,7 +28,7 @@ let page: Page;
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  for (const dir of [userDataDir, syncDir, syncDir2]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, syncDir, syncDir2);
 });
 
 function launch(): Promise<ElectronApplication> {

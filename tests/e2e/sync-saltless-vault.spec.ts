@@ -1,9 +1,10 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
 import { startFtpTestServer, type FtpTestServer } from '../fixtures/ftp-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #5885: a hardware-key (passwordless) vault has no .salt, and v0.5.2 failed every push with
 // "ENOENT … Main Vault.db.salt". The push must upload the .db alone, over FTP and SFTP, and a
@@ -35,7 +36,7 @@ test.afterAll(async () => {
   await app?.close().catch(() => {});
   await ftp?.close();
   await ssh?.close();
-  for (const dir of [userDataDir, ftpDir, sftpDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, ftpDir, sftpDir);
 });
 
 type SyncApi = {

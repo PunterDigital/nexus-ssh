@@ -4,9 +4,10 @@ import {
   _electron as electron,
   type ElectronApplication,
 } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Lock screen and vault creation on the design system (#2366): validation in the create form,
 // show / hide password, Enter submits, a wrong password is reported and the right one unlocks.
@@ -18,7 +19,7 @@ let app: ElectronApplication | undefined;
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 test('create a vault with validation, then lock it and unlock after a wrong password', async () => {

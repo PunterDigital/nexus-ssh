@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #6042: the real WebAuthn ceremony (create + PRF, then an assertion on unlock) against a CDP
 // virtual FIDO2 security key, through the create screen and the lock screen. On macOS Nexus
@@ -16,7 +17,7 @@ let app: ElectronApplication | undefined;
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 async function addVirtualSecurityKey(page: Page) {

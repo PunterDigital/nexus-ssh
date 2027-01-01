@@ -10,11 +10,11 @@ import {
   existsSync,
   mkdtempSync,
   readdirSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // #5611: a pull checks the synced vault before it replaces the local one. Garbage and an
 // older copy put in the sync location are refused and the local vault stays as it was; a
@@ -33,8 +33,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  for (const dir of [userDataDir, syncDir, asideDir])
-    rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, syncDir, asideDir);
 });
 
 const launch = () =>

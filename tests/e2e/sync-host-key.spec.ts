@@ -4,10 +4,11 @@ import {
   _electron as electron,
   type ElectronApplication,
 } from '@playwright/test';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Vault sync over SFTP checks the server's host key: a sync never prompts and refuses an
 // untrusted key, Test Connection asks, and "Always Accept" there lets syncs through.
@@ -27,7 +28,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 test('SFTP vault sync refuses an untrusted host key until Test Connection trusts it, then syncs into Remote Path', async () => {

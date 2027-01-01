@@ -1,8 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // A host's login in the form: the saved password stays out of the window until Show (#7488), Test
 // Connection uses what the host would use (#7505), and the switch for old servers (#7500).
@@ -44,7 +45,7 @@ test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
   await oldServer?.close();
-  for (const dir of [userDataDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 const main = () => page.locator('main');

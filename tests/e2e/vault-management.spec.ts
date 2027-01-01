@@ -2,6 +2,7 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Vault management from the vault picker (#2646): rename, show in folder, and delete (to the
 // Recycle Bin, here a test folder via NEXUS_TRASH_DIR) without the vault's password.
@@ -17,7 +18,7 @@ let app: ElectronApplication | undefined;
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  for (const dir of [userDataDir, trashDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, trashDir);
 });
 
 async function createVault(page: Page, name: string, password: string): Promise<void> {

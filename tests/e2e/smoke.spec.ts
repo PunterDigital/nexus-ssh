@@ -1,8 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { version } from '../../package.json';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Launches the built app (run `pnpm build` first) with an isolated profile, so a real vault is never touched.
 // Set NEXUS_E2E_EXECUTABLE to a packaged binary (e.g. dist-release/win-unpacked/Nexus.exe) to test that instead.
@@ -23,7 +24,7 @@ async function launch(): Promise<ElectronApplication> {
 }
 
 test.afterAll(() => {
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 test('first run: create an encrypted vault, then unlock it after a restart', async () => {

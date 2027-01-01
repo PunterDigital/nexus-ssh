@@ -9,13 +9,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // SFTP browser (#2367 part 2): browse, create, rename, chmod and delete on a throwaway local
 // SSH/SFTP server (never a real host), with an isolated profile and the local pane pointed at a
@@ -44,8 +44,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close().catch(() => {});
   await server?.close();
-  for (const dir of [userDataDir, localDir, remoteDir])
-    rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, localDir, remoteDir);
 });
 
 /** Resize the real window (the OS enforces minWidth / minHeight) and return its outer size. */

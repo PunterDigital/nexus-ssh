@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // When the main process locks the vault on its own (OS screen lock, sleep, idle timeout), the
 // renderer must drop the vault data and show the lock screen, not keep showing the hosts.
@@ -13,7 +14,7 @@ let app: ElectronApplication | undefined;
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 test('an OS screen lock locks the vault and shows the lock screen', async () => {

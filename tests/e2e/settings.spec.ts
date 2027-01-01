@@ -5,9 +5,10 @@ import {
   type ElectronApplication,
   type Page,
 } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // The Settings view on the design system (#2367): section navigation by mouse and keyboard,
 // switches and the cursor-style radio group that save at once and are shown again when Settings
@@ -48,7 +49,7 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 const sectionNav = () => page.getByRole('navigation', { name: 'Settings sections' });

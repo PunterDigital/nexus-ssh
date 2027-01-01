@@ -1,9 +1,10 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { startTestServer, type TestServer } from '../fixtures/ssh-server';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // What a lock does to the open sessions, the window and a running sync (#7432, #7436, #7438, #7447).
 const userDataDir = mkdtempSync(path.join(tmpdir(), 'nexus-e2e-lock-sessions-'));
@@ -54,7 +55,7 @@ test.afterAll(async () => {
   await server?.close();
   for (const socket of silentSockets) socket.destroy();
   silent?.close();
-  for (const dir of [userDataDir, remoteDir]) rmSync(dir, { recursive: true, force: true });
+  removeDirs(userDataDir, remoteDir);
 });
 
 const tabs = () => page.getByRole('tablist', { name: 'Open sessions' }).getByRole('tab');

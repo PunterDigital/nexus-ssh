@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // PIN quick-unlock (#2653): set up in Settings, unlock with it, 5 wrong PINs turn it off and show
 // the method picker, "Use another method", turning it off, and a restart forgetting it.
@@ -26,7 +27,7 @@ function launch(): Promise<ElectronApplication> {
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 const unlocked = (page: Page) =>

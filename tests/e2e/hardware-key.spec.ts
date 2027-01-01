@@ -1,7 +1,8 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { removeDirs } from '../fixtures/temp-dirs';
 
 // Hardware-key unlock data (#4377): main stores it with safeStorage's async API. The WebAuthn
 // ceremony needs a real key, so the test hands main a fixed 32-byte "PRF output" through the same
@@ -37,7 +38,7 @@ async function launch(): Promise<ElectronApplication> {
 
 test.afterAll(async () => {
   await app?.close().catch(() => {});
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeDirs(userDataDir);
 });
 
 test('hardware key: a passwordless vault unlocks with its PRF output after a restart', async () => {
