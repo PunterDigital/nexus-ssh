@@ -18,6 +18,7 @@ import { initSodium, zeroBuffer } from '../kdf';
 import { resolveVaultDir } from './fs-handlers';
 import * as crud from '../vault/crud';
 import { sanitizeVaultFilename } from '../vault/manage';
+import { recordFailedUnlock, recordSecurityEvent } from '../security/events';
 
 function ok<T>(data: T) {
   return { success: true as const, data };
@@ -111,6 +112,7 @@ export function registerHardwareKeyHandlers(): void {
       } finally {
         zeroBuffer(prfOutput);
       }
+      await recordSecurityEvent('hardware_key_added');
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -185,9 +187,13 @@ export function registerHardwareKeyHandlers(): void {
       // Only now that the record has opened the vault: copy an old-named record to the
       // vault's own name, or drop the old one once the copy has worked (#5902).
       await hardwareKeyManager.settleAfterUnlock(payload.vaultPath, recordId);
+      await recordSecurityEvent('unlocked_hardware_key');
       return ok(payload.vaultPath);
     } catch (err: unknown) {
-      return fail(err instanceof Error ? err.message : String(err));
+      const text = err instanceof Error ? err.message : String(err);
+      // Another key, or a record that doesn't fit this vault
+      if (text.startsWith('Hardware key did not')) await recordFailedUnlock(payload.vaultPath);
+      return fail(text);
     } finally {
       if (dbKey) zeroBuffer(dbKey);
       zeroBuffer(prfOutput);
@@ -206,6 +212,7 @@ export function registerHardwareKeyHandlers(): void {
         );
       }
       await hardwareKeyManager.removeForVault(vaultPath, recordId);
+      if (vaultEngine.getVaultPath() === vaultPath) await recordSecurityEvent('hardware_key_removed');
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

@@ -138,6 +138,28 @@ class HostKeyPrompter {
 
 export const hostKeyPrompter = new HostKeyPrompter();
 
+/** Note the decision in the vault's security events (#7484). Never decides about the connection. */
+async function recordAnswer(
+  status: HostKeyPrompt['status'],
+  answer: HostKeyVerification
+): Promise<void> {
+  const accepted = answer !== 'reject';
+  if (status === 'new' && !accepted) return;
+  const kind =
+    status === 'new'
+      ? 'server_key_accepted'
+      : accepted
+        ? 'server_key_change_accepted'
+        : 'server_key_change_refused';
+  try {
+    // Loaded on use, like the vault below.
+    const { recordSecurityEvent } = await import('../security/events');
+    await recordSecurityEvent(kind);
+  } catch {
+    // The event is lost, the user's answer isn't
+  }
+}
+
 /**
  * A `hostVerifier` for ssh2's connect config, backed by the vault's known_hosts and the
  * renderer prompt. Call `dismiss()` when the connection ends before the user answered.
@@ -155,9 +177,14 @@ export function createHostVerifier(hostname: string, port: number) {
     ask: (prompt) => {
       const { id, answer } = hostKeyPrompter.ask(prompt);
       promptId = id;
-      return answer.finally(() => {
-        promptId = null;
-      });
+      return answer
+        .finally(() => {
+          promptId = null;
+        })
+        .then(async (given) => {
+          await recordAnswer(prompt.status, given);
+          return given;
+        });
     },
   };
 

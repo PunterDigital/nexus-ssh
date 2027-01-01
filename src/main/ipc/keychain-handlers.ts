@@ -5,6 +5,7 @@
 import { ipcMain } from 'electron';
 import { takePickedFile } from '../fs/picked-files';
 import { IPC } from '../../shared/constants';
+import { recordSecurityEvent } from '../security/events';
 import { keychainManager } from '../keychain/index';
 import * as crud from '../vault/crud';
 import type { KeyGenerateOptions } from '../../shared/types';
@@ -130,6 +131,7 @@ export function registerKeychainHandlers(): void {
     try {
       const key = await crud.getSSHKey(keyId);
       if (!key) throw new Error(`SSH key not found: ${keyId}`);
+      await recordSecurityEvent('private_key_opened');
       return ok(key);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

@@ -5,6 +5,7 @@
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/constants';
 import type { KnownHostEntry, PasswordOwner } from '../../shared/types';
+import { recordSecurityEvent } from '../security/events';
 import { savedFingerprint } from '../ssh/host-key';
 import * as crud from '../vault/crud';
 
@@ -179,7 +180,9 @@ export function registerCrudHandlers(): void {
 
   ipcMain.handle(IPC.SAVED_PASSWORD, async (_event, owner: PasswordOwner, id: string) => {
     try {
-      return ok(await crud.getSavedPassword(owner, id));
+      const password = await crud.getSavedPassword(owner, id);
+      await recordSecurityEvent('password_shown');
+      return ok(password);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
@@ -265,6 +268,7 @@ export function registerCrudHandlers(): void {
   ipcMain.handle(IPC.KNOWN_HOSTS_DELETE, async (_event, id: string) => {
     try {
       await crud.deleteKnownHost(id);
+      await recordSecurityEvent('server_key_removed');
       return ok(null);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

@@ -2,6 +2,9 @@
 // Nexus SSH Client — SFTP IPC Handlers
 // ============================================================
 
+import { app, BrowserWindow, dialog, type WebContents } from 'electron';
+import path from 'path';
+import { mayReplace } from '../fs/replace-guard';
 import { handleSessionCall } from '../security/session-guard';
 import { IPC } from '../../shared/constants';
 import { sftpManager } from '../sftp/index';
@@ -14,6 +17,23 @@ function ok<T>(data: T) {
 
 function fail(error: string) {
   return { success: false as const, error };
+}
+
+/** Main's own question before a download replaces a file in a folder the user didn't pick (#7465). */
+async function askToReplace(sender: WebContents, file: string): Promise<boolean> {
+  const options = {
+    type: 'warning' as const,
+    title: 'Replace files?',
+    message: `Replace "${path.basename(file)}" with the downloaded file?`,
+    detail: `Folder: ${path.dirname(file)}\n\nIf you choose Replace, Nexus won't ask again for this folder until it quits.`,
+    buttons: ['Cancel', 'Replace'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  };
+  const win = BrowserWindow.fromWebContents(sender);
+  const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+  return response === 1;
 }
 
 export function registerSFTPHandlers(): void {
@@ -44,7 +64,7 @@ export function registerSFTPHandlers(): void {
   handleSessionCall(
     IPC.SFTP_DOWNLOAD,
     async (
-      _event,
+      event,
       sessionId: string,
       remotePath: string,
       localDir: string,
@@ -57,7 +77,9 @@ export function registerSFTPHandlers(): void {
         if (onExists !== undefined && onExists !== 'overwrite' && onExists !== 'keep-both') {
           return fail('Invalid download choice');
         }
-        const result = await sftpManager.download(sessionId, remotePath, localDir, onExists);
+        const result = await sftpManager.download(sessionId, remotePath, localDir, onExists, (file) =>
+          mayReplace(file, app.getPath('home'), (f) => askToReplace(event.sender, f)),
+        );
         return ok(result);
       } catch (err: unknown) {
         return fail(err instanceof Error ? err.message : String(err));

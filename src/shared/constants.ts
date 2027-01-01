@@ -195,6 +195,8 @@ export const IPC = {
 
   // Security
   SECURITY_VAULT_LOCKED: 'security:vault-locked',
+  SECURITY_EVENTS_LIST: 'security:events-list',
+  SECURITY_FAILED_UNLOCKS: 'security:failed-unlocks',
 
   // App updates
   UPDATER_GET_STATUS: 'updater:get-status',

@@ -40,6 +40,7 @@ import {
 } from '../../../shared/security-timeouts';
 import { Icon } from './Icon';
 import { SavedServerKeys } from './SavedServerKeys';
+import { SecurityEvents } from './SecurityEvents';
 
 // ============================================================
 // SettingsPanel — the Settings view: section navigation on the left, the section on the right
@@ -361,6 +362,10 @@ export const SettingsPanel: React.FC = () => {
 
               <SettingsGroup title="Saved server keys">
                 <SavedServerKeys />
+              </SettingsGroup>
+
+              <SettingsGroup title="Security events">
+                <SecurityEvents />
               </SettingsGroup>
 
               <SettingsGroup title="Storage">

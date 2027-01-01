@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect } from 'react';
 import { useUIStore, useTerminalStore, useVaultStore, useSFTPStore } from './stores';
 import { useSSHClose, useSyncStatus, useTerminalPrefsCache, useVaultLocked } from './hooks';
 import type { SyncHistoryEvent } from '../shared/types';
+import { failedUnlocksText } from '../shared/security-events';
 import { applyTheme } from './styles/themes';
 import { LockScreen, ConnectionsView, SwitchVaultHost } from './components/vault';
 import { AppHeader, Sidebar, StatusBar } from './components/shell';
@@ -181,6 +182,17 @@ export default function App(): React.ReactElement {
   // A session that ends on its own (shell exit, lost connection) wherever its tab is (#4322).
   useSSHClose(useTerminalStore.getState().handleSessionClosed);
   useTerminalPrefsCache(!lockScreenVisible);
+
+  // Unlocks that failed while the vault was closed (#7484)
+  useEffect(() => {
+    if (lockScreenVisible) return;
+    window.nexus.securityEvents
+      .failedUnlocks()
+      .then((count) => {
+        if (count > 0) useUIStore.getState().addNotification('warning', failedUnlocksText(count));
+      })
+      .catch(() => {});
+  }, [lockScreenVisible]);
 
   if (lockScreenVisible) {
     return (

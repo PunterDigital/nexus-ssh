@@ -147,7 +147,25 @@ test('SFTP downloads refuse unsafe names and ask before replacing a file', async
   await expect(dialog).toBeHidden();
   expect(readFileSync(mine, 'utf8')).toBe('my own copy');
 
-  // 4. Overwrite replaces it.
+  // 4. Overwrite: main asks too, as this folder didn't come from the folder dialog (#7465).
+  const answerMain = (response: number) =>
+    app!.evaluate(({ dialog: native }, answer) => {
+      const g = globalThis as unknown as { __asked: string[] };
+      g.__asked ??= [];
+      native.showMessageBox = (async (...args: unknown[]) => {
+        g.__asked.push((args.at(-1) as { message: string }).message);
+        return { response: answer, checkboxChecked: false };
+      }) as typeof native.showMessageBox;
+    }, response);
+  const asked = () => app!.evaluate(() => (globalThis as unknown as { __asked: string[] }).__asked);
+  await answerMain(0);
+  await download(page, REPORT);
+  await dialog.getByRole('button', { name: 'Overwrite' }).click();
+  await expect.poll(async () => (await asked()).length).toBe(1);
+  expect((await asked())[0]).toContain(REPORT);
+  expect(readFileSync(mine, 'utf8')).toBe('my own copy');
+
+  await answerMain(1);
   await download(page, REPORT);
   await dialog.getByRole('button', { name: 'Overwrite' }).click();
   await expect.poll(() => readFileSync(mine, 'utf8')).toBe('from the server');

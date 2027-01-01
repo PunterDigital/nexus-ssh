@@ -14,6 +14,7 @@ import type {
   SyncResult,
   UpdateStatus,
 } from '../shared/types';
+import type { SecurityEvent } from '../shared/security-events';
 
 /**
  * Nexus preload script.
@@ -339,8 +340,17 @@ const nexusAPI = {
 
   // ── Clipboard ──────────────────────────────────────────────
   clipboard: {
+    /** False when clipboard history may keep a copy. */
     copySecure: (text: string) =>
-      call('clipboard:copy-secure', text),
+      call<boolean>('clipboard:copy-secure', text),
+  },
+
+  // ── Security events (#7484) ────────────────────────────────
+  securityEvents: {
+    /** Newest first. */
+    list: () => call<SecurityEvent[]>('security:events-list'),
+    /** Failed unlocks since the last visit; answered once per unlock. */
+    failedUnlocks: () => call<number>('security:failed-unlocks'),
   },
 
   // ── External links ─────────────────────────────────────────

@@ -5,9 +5,11 @@
 
 import { ipcMain, BrowserWindow } from 'electron';
 import { IPC } from '../../shared/constants';
-import { isSecurityTimeout, isValidTimeout, SECURITY_TIMEOUTS } from '../../shared/security-timeouts';
+import { isSecurityTimeout } from '../../shared/security-timeouts';
 import { vaultEngine } from '../vault/index';
 import { securityManager } from '../security';
+import { isPickedFolder } from '../fs/replace-guard';
+import { settingProblem } from './settings-rules';
 import type { NexusSettings } from '../../shared/types';
 
 /** Wrap a handler result in a standardised envelope. */
@@ -160,10 +162,8 @@ export function registerSettingsHandlers(): void {
   // ── SETTINGS_SET ────────────────────────────────────────────
   ipcMain.handle(IPC.SETTINGS_SET, async (_event, key: string, value: unknown) => {
     try {
-      if (isSecurityTimeout(key) && !isValidTimeout(key, value)) {
-        const { min, max } = SECURITY_TIMEOUTS[key];
-        throw new Error(`Choose a whole number from ${min} to ${max}, or "Never"`);
-      }
+      const problem = await settingProblem(key, value, isPickedFolder);
+      if (problem) throw new Error(problem);
       await setSetting(key, value);
       if (isSecurityTimeout(key)) await applySecuritySettings();
       notifyRenderer(key, value);
@@ -186,10 +186,8 @@ export function registerSettingsHandlers(): void {
   // ── SETTINGS_RESET ──────────────────────────────────────────
   ipcMain.handle(IPC.SETTINGS_RESET, async (_event, key: string) => {
     try {
-      const defaultValue = (DEFAULTS as unknown as Record<string, unknown>)[key];
-      if (defaultValue === undefined) {
-        throw new Error(`Unknown setting: ${key}`);
-      }
+      if (!Object.hasOwn(DEFAULTS, key)) throw new Error(`Unknown setting: ${key}`);
+      const defaultValue = DEFAULTS[key as keyof NexusSettings];
       await setSetting(key, defaultValue);
       if (isSecurityTimeout(key)) await applySecuritySettings();
       notifyRenderer(key, defaultValue);

@@ -333,8 +333,19 @@ pnpm exec electron-builder --win --dir --publish never "-c.directories.output=di
   Add a URL to that allow-list rather than a new open-anything call. The window itself never navigates.
 - Secrets go to the clipboard through `window.nexus.clipboard.copySecure` (main clears it after the
   "Clipboard clear timeout"), never `navigator.clipboard`: private keys since #2663. E2E can swap main's
-  `clipboard.writeText`/`readText` for an in-memory fake via `app.evaluate` (`keychain.spec.ts`),
-  which keeps the shared OS clipboard out of it.
+  `clipboard.write`/`writeText`/`readText` for an in-memory fake via `app.evaluate` (`keychain.spec.ts`),
+  which keeps the shared OS clipboard out of it. The secret is written in one step with marks that
+  keep it out of clipboard history (`security/secret-clipboard.ts`, #7453).
+- What the window can't decide alone (#7465): a download replaces a file only after main's own question
+  (`fs/replace-guard.ts`: once per folder, not in folders from the folder dialog, never a hidden file
+  directly in the home folder). `settings:set` takes known keys with valid values only
+  (`ipc/settings-rules.ts`: add a new setting there), and `defaultVaultPath` only from the folder
+  dialog. Show a folder with `shell.showItemInFolder`, never `openPath`, which can start an app.
+- Security events (#7484): `recordSecurityEvent(kind)` (`security/events.ts`) adds the time and a kind from
+  `shared/security-events.ts` to the vault's `security_events` table: never a name or a secret. Record
+  unlocks in the IPC handlers, not in `onUnlocked`, which also fires after a sync or a password change.
+  The list stays on its device: a pull keeps it, and it isn't a change for sync. Failed unlocks are
+  counted in `failed-unlocks.json` until the next unlock.
 - Hardening (#5612): the renderer gets only `clipboard-read` / `clipboard-sanitized-write`
   (`security/paths.ts`, `setPermissionRequestHandler` + `setPermissionCheckHandler`); no IPC hands
   decrypted host credentials to the renderer (`hosts:resolve-credentials` is gone). A key

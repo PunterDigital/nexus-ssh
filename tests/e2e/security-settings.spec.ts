@@ -71,8 +71,25 @@ test('a changed clipboard timeout applies at once and again after an unlock', as
   await field.press('Enter');
   await applied;
 
-  await page.evaluate((s) => window.nexus.clipboard.copySecure(s), SECRET);
+  const keptPrivate = await page.evaluate((s) => window.nexus.clipboard.copySecure(s), SECRET);
   expect(await readClipboard()).toBe(SECRET);
+  // On the real clipboard, next to the text: the marks clipboard history looks for (#7453).
+  const windowsMarks = [
+    'ExcludeClipboardContentFromMonitorProcessing',
+    'CanIncludeInClipboardHistory',
+    'CanUploadToCloudClipboard',
+  ];
+  const macMarks = ['org.nspasteboard.ConcealedType'];
+  const found = await app.evaluate(async ({ clipboard }, names) => {
+    const has = await Promise.all(
+      names.map((name) => clipboard.has(`electron application/osclipboard;format="${name}"`)),
+    );
+    return names.filter((_, i) => has[i]);
+  }, [...windowsMarks, ...macMarks]);
+  // Only this system's own marks: the others show that the check can say no.
+  const expected = { win32: windowsMarks, darwin: macMarks }[process.platform as string] ?? [];
+  expect(found).toEqual(expected);
+  expect(keptPrivate).toBe(expected.length > 0);
   await expect.poll(readClipboard, { timeout: 5_000 }).toBe('');
   await app.close();
 

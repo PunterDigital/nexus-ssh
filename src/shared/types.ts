@@ -359,11 +359,13 @@ export type DownloadConflictChoice = 'overwrite' | 'keep-both';
 
 /**
  * `sftp:download` result. Main builds the local file name from the remote path; when that
- * name is taken and no choice was passed, nothing is queued and it answers `exists`.
+ * name is taken and no choice was passed, nothing is queued and it answers `exists`. `skipped`: the
+ * user said no when main asked about replacing the file (#7465).
  */
 export type SFTPDownloadResult =
   | { status: 'queued'; transferId: string; localPath: string }
-  | { status: 'exists'; name: string };
+  | { status: 'exists'; name: string }
+  | { status: 'skipped' };
 
 export interface TransferItem {
   id: string;

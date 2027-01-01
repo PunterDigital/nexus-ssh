@@ -3,6 +3,8 @@
 // All CREATE TABLE statements for the encrypted SQLCipher DB.
 // ============================================================
 
+import { SECURITY_EVENTS_TABLE } from './security-events';
+
 export const VAULT_SCHEMA = `
 -- Metadata key-value store
 CREATE TABLE IF NOT EXISTS app_meta (
@@ -141,4 +143,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 );
+
+-- Time and kind of security events (#7484)
+${SECURITY_EVENTS_TABLE};
 `;

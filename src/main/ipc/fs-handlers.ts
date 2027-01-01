@@ -8,8 +8,9 @@ import { ipcMain, app, shell, dialog, BrowserWindow } from 'electron';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { IPC, VAULT_DEFAULT_DIR_NAME } from '../../shared/constants';
+import { IPC, VAULT_DEFAULT_DIR_NAME, VAULT_FILE_EXTENSION } from '../../shared/constants';
 import { rememberPickedFiles } from '../fs/picked-files';
+import { rememberPickedFolder } from '../fs/replace-guard';
 import { listDrives, listLocalDir } from '../fs/local-list';
 
 /**
@@ -87,12 +88,14 @@ export function registerFsHandlers(): void {
     }
   });
 
-  // Open the configured vault directory in the OS file explorer
+  // Show the vault folder in the OS file explorer. Never `openPath`: that starts whatever the path
+  // names, and on macOS a folder can be an app (#7465).
   ipcMain.handle(IPC.FS_OPEN_VAULT_DIR, async () => {
     try {
       const dir = await resolveVaultDir();
       await fs.mkdir(dir, { recursive: true });
-      await shell.openPath(dir);
+      const vault = (await fs.readdir(dir)).find((f) => f.endsWith(VAULT_FILE_EXTENSION));
+      shell.showItemInFolder(vault ? path.join(dir, vault) : dir);
       return ok(dir);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
@@ -116,6 +119,7 @@ export function registerFsHandlers(): void {
       if (result.canceled || result.filePaths.length === 0) {
         return ok(null);
       }
+      await rememberPickedFolder(result.filePaths[0]);
       return ok(result.filePaths[0]);
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));

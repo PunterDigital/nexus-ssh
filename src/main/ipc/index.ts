@@ -16,6 +16,7 @@ import { registerFsHandlers } from './fs-handlers';
 import { registerAppSettingsHandlers } from './app-settings-handlers';
 import { registerUpdaterHandlers } from './updater-handlers';
 import { registerShellHandlers } from './shell-handlers';
+import { registerSecurityEventHandlers } from '../security/events';
 
 /**
  * Register all IPC handlers for the main process.
@@ -36,4 +37,5 @@ export function registerAllHandlers(): void {
   registerAppSettingsHandlers();
   registerUpdaterHandlers();
   registerShellHandlers();
+  registerSecurityEventHandlers();
 }

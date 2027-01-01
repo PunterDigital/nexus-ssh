@@ -461,6 +461,8 @@ export const useSFTPStore = create<SFTPState & SFTPActions>()((set, get) => ({
             action,
           )) as SFTPDownloadResult;
         }
+        // No to main's own question (#7465): don't ask it again for every file of this batch.
+        if (result.status === 'skipped' && answerForRest) answerForRest = 'skip';
         if (result.status !== 'queued') continue;
 
         const transfer: TransferItem = {

@@ -4,10 +4,11 @@
 // and coordinates vault locking with the renderer.
 // ============================================================
 
-import { BrowserWindow, clipboard, powerMonitor, type WebContents } from 'electron';
+import { BrowserWindow, clipboard, ClipboardItem, powerMonitor, type WebContents } from 'electron';
 import { vaultEngine } from '../vault';
 import { testHooks } from '../test-hooks';
 import { sessionGuard } from './session-guard';
+import { privateMarks } from './secret-clipboard';
 import {
   IPC,
   DEFAULT_AUTO_LOCK_TIMEOUT,
@@ -145,9 +146,20 @@ class SecurityManager {
   // ---------------------------------------------------------------------------
 
   // Electron 44's main-process clipboard is async (readText/writeText return Promises).
-  async copyToClipboardSecure(text: string): Promise<void> {
-    // 1. Write the text to the system clipboard
-    await clipboard.writeText(text);
+  /** Resolves to false when clipboard history may keep a copy (the marks couldn't be written). */
+  async copyToClipboardSecure(text: string): Promise<boolean> {
+    // 1. Write the text to the system clipboard, in one step with the marks that keep it out of
+    //    clipboard history (#7453)
+    const marks = privateMarks(process.platform);
+    let marked = Object.keys(marks).length > 0;
+    if (marked) {
+      try {
+        await clipboard.write([new ClipboardItem({ 'text/plain': text, ...marks })]);
+      } catch {
+        marked = false;
+      }
+    }
+    if (!marked) await clipboard.writeText(text);
 
     // 2. Remember what we wrote so we can verify before clearing
     this.lastClipboardText = text;
@@ -158,7 +170,7 @@ class SecurityManager {
     // A timeout of 0 means "don't auto-clear" (same convention as the auto-lock timeout)
     if (this.clipboardClearTimeout <= 0) {
       this.lastClipboardText = null;
-      return;
+      return marked;
     }
 
     // 4. Set a new timer to clear the clipboard after the configured timeout
@@ -179,6 +191,7 @@ class SecurityManager {
         }
       })();
     }, this.clipboardClearTimeout * 1000);
+    return marked;
   }
 
   /** A secret we copied is still waiting to be cleared, or is being cleared right now. */

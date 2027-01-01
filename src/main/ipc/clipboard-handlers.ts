@@ -4,6 +4,7 @@
 
 import { ipcMain } from 'electron';
 import { securityManager } from '../security';
+import { recordSecurityEvent } from '../security/events';
 
 /**
  * Register clipboard-related IPC handlers.
@@ -14,6 +15,8 @@ export function registerClipboardHandlers(): void {
     if (typeof text !== 'string') {
       throw new Error('clipboard:copy-secure expects a string argument');
     }
-    await securityManager.copyToClipboardSecure(text);
+    const keptPrivate = await securityManager.copyToClipboardSecure(text);
+    await recordSecurityEvent('secret_copied');
+    return keptPrivate;
   });
 }

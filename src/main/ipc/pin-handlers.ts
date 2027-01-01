@@ -5,7 +5,8 @@
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/constants';
 import { LockedWhileOpeningError, vaultEngine } from '../vault/index';
-import { pinStore } from '../vault/pin-unlock';
+import { PinUnlockError, pinStore } from '../vault/pin-unlock';
+import { recordFailedUnlock, recordSecurityEvent } from '../security/events';
 import { zeroBuffer } from '../kdf';
 
 function ok<T>(data: T) {
@@ -39,6 +40,7 @@ export function registerPinHandlers(): void {
         throw new Error('Unlock the vault before setting up a PIN.');
       }
       await pinStore.setup(vaultPath, pin, dbKey, vaultEngine.getCurrentPassword());
+      await recordSecurityEvent('pin_set');
       return ok(pinStore.status(vaultPath));
     } catch (err: unknown) {
       return fail(message(err));
@@ -52,7 +54,9 @@ export function registerPinHandlers(): void {
       if (!vaultEngine.isUnlocked() || !vaultPath) {
         throw new Error('Unlock the vault before turning PIN unlock off.');
       }
+      const wasOn = pinStore.status(vaultPath).enabled;
       pinStore.clear(vaultPath);
+      if (wasOn) await recordSecurityEvent('pin_removed');
       return ok(null);
     } catch (err: unknown) {
       return fail(message(err));
@@ -76,8 +80,10 @@ export function registerPinHandlers(): void {
         pinStore.clear(vaultPath);
         throw new Error(`${message(err)} PIN unlock is off: unlock another way and set it up again.`);
       }
+      await recordSecurityEvent('unlocked_pin');
       return ok(vaultPath);
     } catch (err: unknown) {
+      if (err instanceof PinUnlockError && err.wrongPin) await recordFailedUnlock(vaultPath);
       return fail(message(err));
     } finally {
       if (dbKey) zeroBuffer(dbKey);
