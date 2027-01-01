@@ -109,6 +109,8 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   `tests/e2e/sync-saltless-vault.spec.ts` pushes a passwordless vault over FTP and SFTP (the page
   answers the host-key prompt with `respondHostKey`, since the lock screen has no prompt host).
   Vault rename/delete (`vault/manage.ts`) move/trash the `.db.bak` / `.db.salt.bak` too.
+- The folder backend (#7511) writes each upload to a new `.nexus-sync-<random>.tmp` and renames it over
+  the target.
 - Who changed what (#7510, `sync/sync-record.ts`, pure, unit-tested): every upload gets a mark (random
   id, generation, content digest, file hash), kept in `app_meta.sync_record`: `base` is the last sync
   both sides have, `sent` the uploads since that nobody confirmed. The uploaded file carries its own
@@ -184,6 +186,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   - **System lock** (idle, sleep, screen lock; also window closed, page reloaded, renderer gone:
     `securityManager.lockWithPage`): `lockVault()` always runs every step, whatever state the vault is in:
     lock, close all sessions, tell every window.
+  - A connection that is still opening when the vault locks is closed when it finishes (#8331, `ssh-handlers.ts`).
+  - The two timeouts and their ranges are in `src/shared/security-timeouts.ts` (#7459); 0 is "Never", and the
+    settings handler refuses anything else outside the range.
   - **Lock button** (`security/lock-by-user.ts`): the sessions keep running but `security/session-guard.ts` refuses
     every `ssh:*` / `sftp:*` session call until a vault with the same key is open. Another vault closes them.
     Register new session calls with `handleSessionCall`, not `ipcMain.handle`. After every unlock the window compares
