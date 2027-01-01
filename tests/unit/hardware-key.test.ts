@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -41,6 +41,7 @@ vi.mock('electron', () => {
 });
 
 import { getStoreDir, hardwareKeyManager } from '../../src/main/hardware-key/index';
+import { OLD_OS_KEYS_FILE } from '../../src/main/hardware-key/old-os-keys';
 import { noteOsKeyAtStart, waitForSavedOsKey } from '../../src/main/hardware-key/os-key';
 import {
   folderHash,
@@ -454,5 +455,94 @@ describe('hardware-key records by vault path (#5902)', () => {
     // Without a master password a record would be the only way in, so it is never hidden.
     rmSync(`${workA}.salt`);
     expect(await hardwareKeyManager.findRecord(workA)).toBe(recordId(workB));
+  });
+});
+
+describe('the key that Windows can no longer open (#9142)', () => {
+  const KEY = Buffer.from('DPAPI old key').toString('base64');
+  const NEXT = Buffer.from('DPAPI next key').toString('base64');
+  const file = () => path.join(getStoreDir(), OLD_OS_KEYS_FILE);
+  const kept = () =>
+    existsSync(file())
+      ? (JSON.parse(readFileSync(file(), 'utf8')).keys as { key: string; records: string[] }[]).map((k) => [k.key, k.records.length])
+      : [];
+  const start = (key: string) => {
+    saveOsKey(key);
+    longAgo();
+    return hardwareKeyManager.keepOldOsKey();
+  };
+  /** A record made with a key that is gone. */
+  const lost = (name: string) => {
+    mkdirSync(getStoreDir(), { recursive: true });
+    writeFileSync(path.join(getStoreDir(), `${name}.hwkey`), `lost:${name}`);
+  };
+  const vault = (name: string) => path.join(fake.userData, `${name}.db`);
+
+  it('is not copied without records, or while they can be read', async () => {
+    await start(KEY);
+    expect(existsSync(getStoreDir())).toBe(false);
+    await setup();
+    await start(KEY);
+    expect(readdirSync(getStoreDir())).toEqual(['Vault.hwkey']);
+  });
+
+  it('is copied as it was saved, once, and the next one is kept next to it only when it is needed', async () => {
+    lost('A');
+    await start(KEY);
+    expect(kept()).toEqual([[KEY, 1]]);
+    // The new key has no record of its own that can't be read.
+    await setup('B');
+    await start(NEXT);
+    await start(NEXT);
+    expect(kept()).toEqual([[KEY, 1]]);
+    // Now that one is lost too.
+    lost('B');
+    await start(NEXT);
+    expect(kept()).toEqual([[KEY, 1], [NEXT, 1]]);
+    expect(readdirSync(getStoreDir()).sort()).toEqual(['A.hwkey', 'B.hwkey', OLD_OS_KEYS_FILE]);
+  });
+
+  it('goes again when the saved key reads the records after all', async () => {
+    lost('A');
+    await start(KEY);
+    await setup('A');
+    writeFileSync(file(), JSON.stringify({ keys: [{ key: KEY, records: ['gone'] }] }));
+    await start(KEY);
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it('copies nothing that Windows did not protect, and nothing when there is no saved key', async () => {
+    lost('A');
+    await start(Buffer.from('a bare key').toString('base64'));
+    await start('');
+    writeFileSync(path.join(fake.userData, 'Local State'), '{');
+    longAgo();
+    await hardwareKeyManager.keepOldOsKey();
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it('stays through a rename and while another record needs it, and goes with the last one', async () => {
+    lost('A');
+    lost(recordId(vault('B')));
+    await start(KEY);
+    expect(kept()).toEqual([[KEY, 2]]);
+    renameSync(path.join(getStoreDir(), 'A.hwkey'), path.join(getStoreDir(), 'C.hwkey'));
+    await hardwareKeyManager.dropOldOsKeys();
+    expect(kept()).toEqual([[KEY, 2]]);
+
+    writeFileSync(vault('B'), Buffer.alloc(32, 1));
+    await hardwareKeyManager.removeForVault(vault('B')); // Remove Key
+    expect(kept()).toEqual([[KEY, 1]]);
+    writeFileSync(`${file()}.tmp`, 'cut off');
+    await setup('C'); // Add Key Again
+    expect(readdirSync(getStoreDir()).filter((f) => f.startsWith(OLD_OS_KEYS_FILE))).toEqual([]);
+  });
+
+  it('a start clears up after records that were deleted outside Nexus', async () => {
+    lost('A');
+    await start(KEY);
+    rmSync(path.join(getStoreDir(), 'A.hwkey'));
+    await start(NEXT);
+    expect(existsSync(file())).toBe(false);
   });
 });

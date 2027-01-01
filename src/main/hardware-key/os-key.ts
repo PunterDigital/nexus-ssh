@@ -41,6 +41,9 @@ export function noteOsKeyAtStart(userData: string, now = performance.now()): voi
   atStart = { key: readSavedKey(userData), at: now };
 }
 
+/** The key that was in the profile when the app started. */
+export const osKeyAtStart = (): SavedKey => atStart?.key ?? null;
+
 function isSaved(userData: string): boolean {
   if (!atStart) noteOsKeyAtStart(userData);
   const start = atStart!;

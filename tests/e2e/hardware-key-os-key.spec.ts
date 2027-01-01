@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { removeDirs } from '../fixtures/temp-dirs';
@@ -19,7 +19,7 @@ let app: ElectronApplication | undefined;
 async function launch(): Promise<Page> {
   app = await electron.launch({
     ...(executablePath ? { executablePath, args: [] } : { args: [path.resolve(__dirname, '../..')] }),
-    env: { ...process.env, NEXUS_USE_BUILT_RENDERER: '1', NEXUS_USER_DATA_DIR: userDataDir, NEXUS_DISABLE_IDLE_LOCK: '1' },
+    env: { ...process.env, NEXUS_USE_BUILT_RENDERER: '1', NEXUS_USER_DATA_DIR: userDataDir, NEXUS_TRASH_DIR: path.join(userDataDir, 'trash'), NEXUS_DISABLE_IDLE_LOCK: '1' },
   });
   return app.firstWindow();
 }
@@ -36,6 +36,8 @@ test('hardware key: Windows lost the key that protects its data', async () => {
   const store = path.join(userDataDir, 'hwkey-store');
   const records = () =>
     Object.fromEntries(readdirSync(store).filter((f) => f.endsWith('.hwkey')).sort().map((f) => [f, readFileSync(path.join(store, f)).toString('hex')]));
+  const copies = path.join(store, 'old-os-keys.json');
+  const keptKeys = () => (JSON.parse(readFileSync(copies, 'utf8')).keys as { key: string; records: string[] }[]).map((k) => [k.key, k.records.length]);
   const savedKey = () => JSON.parse(readFileSync(localState, 'utf8')).os_crypt.encrypted_key as string;
 
   let page = await launch();
@@ -55,6 +57,7 @@ test('hardware key: Windows lost the key that protects its data', async () => {
   await app!.close();
   const before = records();
   expect(Object.keys(before)).toHaveLength(2);
+  expect(existsSync(copies)).toBe(false); // the saved key works: nothing to keep
 
   // Something Windows can't open any more
   const state = JSON.parse(readFileSync(localState, 'utf8'));
@@ -81,6 +84,7 @@ test('hardware key: Windows lost the key that protects its data', async () => {
   await expect(page.getByRole('button', { name: 'Add Key Again…' })).toBeVisible();
   expect(records()).toEqual(before);
   expect(savedKey()).toBe(damaged);
+  expect(keptKeys()).toEqual([[damaged, 2]]); // #9142
   expect(Date.now() - startedAt).toBeLessThan(10_000); // else the rest proves nothing
 
   const vaultPath = (await page.evaluate(() => window.nexus.vault.current())) as string;
@@ -88,6 +92,7 @@ test('hardware key: Windows lost the key that protects its data', async () => {
   // With its child processes, or those keep files of the profile open for a while.
   execFileSync('taskkill', ['/pid', String(app!.process().pid), '/t', '/f']);
   expect(savedKey()).not.toBe(damaged);
+  expect(keptKeys()).toEqual([[damaged, 1]]); // the other record was made again
 
   page = await launch();
   await expect(page.getByRole('heading', { name: 'Select a Vault' })).toBeVisible({ timeout: 30_000 });
@@ -98,4 +103,11 @@ test('hardware key: Windows lost the key that protects its data', async () => {
   // The other vault's data is as it was.
   const keyOnly = Object.keys(before).find((f) => f.startsWith('Key Only'))!;
   expect(records()[keyOnly]).toBe(before[keyOnly]);
+  expect(keptKeys()).toEqual([[damaged, 1]]);
+
+  // The old key goes with the last vault that needs it.
+  const other = path.join(path.dirname(vaultPath), 'Key Only.db');
+  await page.evaluate((p) => window.nexus.vault.delete(p), other);
+  expect(Object.keys(records())).toHaveLength(1);
+  expect(existsSync(copies)).toBe(false);
 });
