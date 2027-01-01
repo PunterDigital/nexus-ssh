@@ -124,6 +124,36 @@ export interface DeviceSyncState {
   securityEvents: SecurityEvent[];
 }
 
+/** What a downloaded copy gets before it replaces the vault. */
+export interface PulledState {
+  record: SyncRecord;
+  generation: number;
+  device: DeviceSyncState;
+}
+
+async function writeSyncRecord(db: Database, record: SyncRecord, generation: number): Promise<void> {
+  await writeMeta(db, SYNC_GENERATION_KEY, String(generation));
+  await writeMeta(db, SYNC_RECORD_KEY, JSON.stringify(record));
+}
+
+async function writeDeviceSyncState(
+  db: Database,
+  { settings, history, securityEvents }: DeviceSyncState,
+): Promise<void> {
+  if (settings) {
+    const columns = Object.keys(settings);
+    await dbRun(db, `DELETE FROM sync_state`);
+    await dbRun(
+      db,
+      `INSERT INTO sync_state (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+      Object.values(settings),
+    );
+  }
+  await writeMeta(db, SYNC_HISTORY_KEY, history ?? '[]');
+  await dbRun(db, `DELETE FROM security_events`);
+  await addEvents((sql, params) => dbRun(db, sql, params), securityEvents);
+}
+
 function closeDatabase(db: Database): Promise<void> {
   return new Promise((resolve, reject) => {
     db.close((err: Error | null) => {
@@ -548,9 +578,7 @@ class VaultEngine {
 
   /** Keep the sync marks; the copy that is uploaded next carries them and the generation. */
   async writeSyncRecord(record: SyncRecord, generation: number): Promise<void> {
-    const db = this.getDb();
-    await writeMeta(db, SYNC_GENERATION_KEY, String(generation));
-    await writeMeta(db, SYNC_RECORD_KEY, JSON.stringify(record));
+    await writeSyncRecord(this.getDb(), record, generation);
   }
 
   async readSyncHistory(): Promise<SyncHistoryEvent[]> {
@@ -579,20 +607,32 @@ class VaultEngine {
     };
   }
 
-  async writeDeviceSyncState({ settings, history, securityEvents }: DeviceSyncState): Promise<void> {
-    const db = this.getDb();
-    if (settings) {
-      const columns = Object.keys(settings);
-      await dbRun(db, `DELETE FROM sync_state`);
-      await dbRun(
-        db,
-        `INSERT INTO sync_state (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-        Object.values(settings),
-      );
+  /**
+   * Make a downloaded copy this device's: its own sync settings, history and events, and the marks
+   * of this sync. Done before the copy replaces the vault, so nothing is left to do afterwards (#9073).
+   */
+  async prepareFile(
+    dbPath: string,
+    saltPath: string,
+    password: string,
+    { record, generation, device }: PulledState,
+  ): Promise<void> {
+    await initSodium();
+    const key = await this.keyForFile(saltPath, password);
+    const hexKey = key.toString('hex');
+    zeroBuffer(key);
+    const db = await openDatabase(dbPath);
+    try {
+      await dbRun(db, `PRAGMA key = "x'${hexKey}'";`);
+      await dbRun(db, `PRAGMA cipher_page_size = ${SQLCIPHER_PAGE_SIZE};`);
+      await dbRun(db, `PRAGMA kdf_iter = 0;`);
+      // A copy made by an older version may miss a table.
+      await runMigrations(db);
+      await writeSyncRecord(db, record, generation);
+      await writeDeviceSyncState(db, device);
+    } finally {
+      await closeDatabase(db);
     }
-    await writeMeta(db, SYNC_HISTORY_KEY, history ?? '[]');
-    await dbRun(db, `DELETE FROM security_events`);
-    await this.addSecurityEvents(securityEvents);
   }
 
   /** Security events, oldest first (#7484). */

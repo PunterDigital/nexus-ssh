@@ -7,14 +7,23 @@
  * older genuine copy (bringing back deleted credentials). So a pull:
  *   1. opens the download with the vault's own password first (garbage and foreign files fail),
  *   2. refuses a different vault and an older copy (`sync_generation`, bumped on every push),
- *   3. keeps the local files as `.bak`, renames the download into place, and puts the backup
+ *   3. writes this device's own sync settings, history and security events into the download,
+ *      so no step is left after the swap that a lock or a crash could skip (#9073),
+ *   4. keeps the local files as `.bak`, renames the download into place, and puts the backup
  *      back if the new file then won't open.
  * No Electron or SQLCipher imports: the vault is reached through `SyncVault`, so this is
  * unit-tested with a fake (tests/unit/sync-pull-check.test.ts).
  */
 
 import { promises as fs } from 'fs';
-import { confirmedGeneration, type LocalInfo, type VaultFileInfo } from './sync-record';
+import {
+  confirmedGeneration,
+  generationId,
+  ownMark,
+  type LocalInfo,
+  type VaultFileInfo,
+} from './sync-record';
+import type { DeviceSyncState, PulledState } from '../vault/index';
 
 export type { VaultFileInfo };
 
@@ -33,6 +42,10 @@ export interface SyncVault {
     saltPath: string,
     password: string | null
   ): Promise<VaultFileInfo & { digest: string }>;
+  /** This device's own sync settings, history and events, which a pull must not replace. */
+  readDevice(): Promise<DeviceSyncState>;
+  /** Write them, and the marks of this sync, into a downloaded copy. */
+  prepare(dbPath: string, saltPath: string, password: string, state: PulledState): Promise<void>;
   lock(): void;
   unlock(dbPath: string, password: string): Promise<void>;
   /** How many locks the user or the system asked for so far (#7436). */
@@ -45,6 +58,8 @@ export interface PullFiles {
   /** The downloaded files, next to the vault. */
   tmpDb: string;
   tmpSalt: string;
+  /** SHA-256 of the synced .db as it was downloaded. */
+  remoteHash: string;
   /** What the local vault held when the pull was decided on (#7510). */
   localDigest?: string;
 }
@@ -100,7 +115,7 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
     );
   }
 
-  let remote: VaultFileInfo;
+  let remote: VaultFileInfo & { digest: string };
   try {
     remote = await vault.inspect(tmpDb, tmpSalt, password);
   } catch {
@@ -110,14 +125,38 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
     );
   }
 
-  const local = await vault.localInfo();
-  const refusal = pullRefusal(local, remote);
+  const stillOpen = () => {
+    if (lockRequested()) throw new Error(`The vault was locked before the pull finished. ${UNCHANGED}`);
+  };
+  stillOpen();
+  const refusal = pullRefusal(await vault.localInfo(), remote);
   if (refusal) throw new Error(`${refusal} ${UNCHANGED}`);
+
+  const { generation, digest } = remote;
+  const id = ownMark(remote)?.id ?? generationId(generation);
+  const record = { base: { id, generation, digest, hash: files.remoteHash }, sent: [] };
+  const readDevice = async () => {
+    stillOpen();
+    return vault.readDevice();
+  };
+  let device = await readDevice();
+  for (;;) {
+    stillOpen();
+    await vault.prepare(tmpDb, tmpSalt, password, { record, generation, device });
+    // Something may have been added here in the meantime: take that along too.
+    const now = await readDevice();
+    if (JSON.stringify(now) === JSON.stringify(device)) break;
+    device = now;
+  }
+
+  // Last, so nothing can be edited between this look and the swap.
+  stillOpen();
+  const local = await vault.localInfo();
   if (files.localDigest && files.localDigest !== local.digest) {
     throw new Error(`The vault was edited while the synced copy was checked. Sync again. ${UNCHANGED}`);
   }
 
-  if (lockRequested()) throw new Error(`The vault was locked before the pull finished. ${UNCHANGED}`);
+  stillOpen();
 
   // An open SQLCipher handle keeps the file locked on Windows: close it for the swap.
   vault.lock();
