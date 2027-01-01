@@ -254,7 +254,7 @@ describe('hardware-key record names', () => {
     expect(recordId(a)).toMatch(/^Work\.[0-9a-f]{12}$/);
     expect(legacyRecordId(a)).toBe('Work');
     expect(legacyRecordId(b)).toBe('Work');
-    expect(recordFileNames(a)).toEqual([`${recordId(a)}.hwkey`, 'Work.hwkey']);
+    expect(recordFileNames(a)).toEqual([`${recordId(a)}.hwkey`, ownOnlyFileName(a)]); // not the shared one
   });
 
   it('hashes the same folder the same however the path is written', () => {
@@ -370,6 +370,15 @@ describe('hardware-key records by vault path (#5902)', () => {
     await hardwareKeyManager.removeForVault(work);
     expect(existsSync(storeFile('Work'))).toBe(true);
     expect(existsSync(storeFile(recordId(work)))).toBe(false);
+  });
+
+  it('removing a key keeps an old record with the same data (#9140)', async () => {
+    const work = path.join(vaultsA(), 'Work.db');
+    await setup('Work');
+    writeFileSync(storeFile(recordId(work)), readFileSync(storeFile('Work'))); // renamed away and back
+    await hardwareKeyManager.removeForVault(work);
+    expect(existsSync(storeFile(recordId(work)))).toBe(false);
+    expect(existsSync(storeFile('Work'))).toBe(true);
   });
 
   it('copies nothing and keeps the old record when the unlock fails', async () => {

@@ -99,9 +99,9 @@ export function recordCandidates(
 }
 
 /**
- * The store files that belong to a vault for rename and delete in the vault picker: its own
- * path-named record and the old file-name record. Records from other folders are left alone.
+ * The store files that belong to this vault alone, for rename and delete in the vault picker. Not
+ * the old file-name record: another vault of that name may need it (#9140).
  */
 export function recordFileNames(vaultPath: string, platform: NodeJS.Platform = process.platform): string[] {
-  return [`${recordId(vaultPath, platform)}${HWKEY_EXTENSION}`, `${legacyRecordId(vaultPath)}${HWKEY_EXTENSION}`];
+  return [`${recordId(vaultPath, platform)}${HWKEY_EXTENSION}`, ownOnlyFileName(vaultPath, platform)];
 }

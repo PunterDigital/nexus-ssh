@@ -9,7 +9,11 @@ import {
   sanitizeVaultFilename,
   type VaultFileContext,
 } from '../../src/main/vault/manage';
-import { recordFileNames } from '../../src/main/hardware-key/record-names';
+import { ownOnlyFileName, recordFileNames } from '../../src/main/hardware-key/record-names';
+
+const fake = vi.hoisted(() => ({ userData: '' }));
+vi.mock('electron', () => ({ app: { getPath: () => fake.userData }, safeStorage: {} }));
+const { hardwareKeyManager } = await import('../../src/main/hardware-key/index');
 
 // Vault rename / delete from the vault picker (#2646), against a temp profile.
 let root: string;
@@ -41,21 +45,17 @@ function makeVault(
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), 'nexus-vault-manage-'));
   for (const dir of [vaultDir(), hwDir(), pinDir(), trashDir()]) mkdirSync(dir);
+  fake.userData = root;
   trashed = [];
   ctx = {
     vaultDir: vaultDir(),
     sideStores: [
       {
         dir: hwDir(),
-        fileNames: (vaultPath: string) => {
-          const [own, legacy] = recordFileNames(vaultPath);
-          return [
-            { name: own, trashStale: true },
-            { name: legacy, trashStale: false },
-          ];
-        },
+        fileNames: (vaultPath: string) => recordFileNames(vaultPath),
+        beforeRename: (vaultPath: string) => hardwareKeyManager.beforeRename(vaultPath),
       },
-      { dir: pinDir(), fileNames: (vaultPath: string) => [{ name: `${path.basename(vaultPath, '.db')}.pin`, trashStale: true }] },
+      { dir: pinDir(), fileNames: (vaultPath: string) => [`${path.basename(vaultPath, '.db')}.pin`] },
     ],
     openVaultPath: null,
     trash: vi.fn(async (file: string) => {
@@ -132,13 +132,14 @@ describe('deleteVault', () => {
     expect(readFileSync(`${next}.bak`, 'utf8')).toBe('old db');
   });
 
-  it('trashes both hardware-key record names (#5902) and not other folders\' records', async () => {
+  it('leaves the hardware-key records another vault of that name may need (#9140)', async () => {
     const db = makeVault('Work', { hwkey: true, legacyHwkey: true });
     const elsewhere = recordFileNames(path.join(root, 'other folder', 'Work.db'))[0];
     writeFileSync(path.join(hwDir(), elsewhere), 'hw:Work elsewhere');
+    writeFileSync(path.join(hwDir(), ownOnlyFileName(db)), '');
     await deleteVault(db, ctx);
-    expect(trashed.map((f) => path.basename(f))).toEqual(['Work.db', 'Work.db.salt', hw('Work'), 'Work.hwkey']);
-    expect(readdirSync(hwDir())).toEqual([elsewhere]);
+    expect(trashed.map((f) => path.basename(f))).toEqual(['Work.db', 'Work.db.salt', hw('Work'), ownOnlyFileName(db)]);
+    expect(readdirSync(hwDir()).sort()).toEqual([elsewhere, 'Work.hwkey'].sort());
   });
 
   it('deletes a passwordless (hardware-key only) vault, which has no salt', async () => {
@@ -221,12 +222,45 @@ describe('renameVault', () => {
   });
 
   // #5902: hardware-key records named by vault path, and the file-name ones v0.6.0 wrote.
-  it('moves the old file-name hardware-key record along with the path-named one', async () => {
+  it('moves its own record and leaves the old file-name one', async () => {
     const db = makeVault('Work', { hwkey: true, legacyHwkey: true });
     await renameVault(db, 'Office', ctx);
-    expect(readdirSync(hwDir()).sort()).toEqual([hw('Office'), 'Office.hwkey'].sort());
-    expect(readFileSync(path.join(hwDir(), 'Office.hwkey'), 'utf8')).toBe('old:Work');
+    expect(readdirSync(hwDir()).sort()).toEqual([hw('Office'), 'Work.hwkey'].sort());
+    expect(readFileSync(path.join(hwDir(), hw('Office')), 'utf8')).toBe('hw:Work');
     expect(trashed).toEqual([]);
+  });
+
+  it('copies a record it may share: both vaults still find their key (#9140)', async () => {
+    const db = makeVault('Work', { salt: false, legacyHwkey: true });
+    const other = path.join(root, 'other folder', 'Work.db');
+    writeFileSync(path.join(hwDir(), hw('Office')), 'stale');
+    const renamed = await renameVault(db, 'Office', ctx);
+    expect(readFileSync(path.join(hwDir(), hw('Office')), 'utf8')).toBe('old:Work');
+    expect(trashed.map((f) => path.basename(f))).toEqual([hw('Office')]);
+    expect(await hardwareKeyManager.findRecord(renamed)).toBe(hw('Office').replace('.hwkey', ''));
+    expect(await hardwareKeyManager.findRecord(other)).toBe('Work');
+
+    // The record of the folder a vault was moved from follows too.
+    const moved = makeVault('Home', { salt: false });
+    const from = recordFileNames(path.join(root, 'other folder', 'Home.db'))[0];
+    writeFileSync(path.join(hwDir(), from), 'hw:Home');
+    await renameVault(moved, 'House', ctx);
+    expect(readFileSync(path.join(hwDir(), hw('House')), 'utf8')).toBe('hw:Home');
+    expect(existsSync(path.join(hwDir(), from))).toBe(true);
+  });
+
+  it('a rename that fails leaves the records as they were', async () => {
+    const db = makeVault('Work', { salt: false, legacyHwkey: true });
+    ctx.sideStores.push({
+      dir: pinDir(),
+      fileNames: () => [],
+      beforeRename: async () => async () => {
+        throw new Error('disk full');
+      },
+    });
+    await expect(renameVault(db, 'Office', ctx)).rejects.toThrow('disk full');
+    expect(existsSync(db)).toBe(true);
+    expect(await hardwareKeyManager.findRecord(db)).toBe('Work');
   });
 
   it('never overwrites or trashes a file-name record another vault may still use', async () => {

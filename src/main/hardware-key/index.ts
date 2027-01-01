@@ -392,21 +392,27 @@ class HardwareKeyManager {
   }
 
   /**
-   * Remove the hardware key from a vault with a master password: its own record, plus the old
-   * file-name record when it holds the same data. Any other record may be the only way into another
-   * vault of the same name, so it stays, and this vault no longer looks at it (#9105).
+   * For a rename in the vault picker. A vault that unlocks with a record other vaults may share
+   * gets a copy under its new name, and that record stays where it is (#9140).
+   */
+  async beforeRename(vaultPath: string): Promise<(renamed: string) => Promise<void>> {
+    const found = await this.findRecord(vaultPath);
+    if (found === null || found === recordId(vaultPath)) return async () => {};
+    const data = await fs.promises.readFile(getFilePath(found));
+    return (renamed) => writeAtomic(getFilePath(recordId(renamed)), data);
+  }
+
+  /**
+   * Remove the hardware key from a vault with a master password: its own record. Any other record
+   * may be the only way into another vault of the same name, also one with the same data (a rename
+   * copies it), so it stays, and this vault no longer looks at it (#9105, #9140).
    */
   async removeForVault(vaultPath: string): Promise<void> {
     const own = recordId(vaultPath);
-    const legacy = legacyRecordId(vaultPath);
     ensureDir();
     const noted = fs.promises.writeFile(path.join(getStoreDir(), ownOnlyFileName(vaultPath)), '');
     if (!this.isSetup(own)) return noted;
     await noted.catch(() => {}); // the own record goes either way
-    if (this.isSetup(legacy)) {
-      const [ownData, old] = await Promise.all([own, legacy].map((id) => loadEncrypted(id).catch(() => null)));
-      if (ownData !== null && ownData === old) deleteEncrypted(legacy);
-    }
     deleteEncrypted(own);
   }
 }
