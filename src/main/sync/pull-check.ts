@@ -14,23 +14,25 @@
  */
 
 import { promises as fs } from 'fs';
+import { confirmedGeneration, type LocalInfo, type VaultFileInfo } from './sync-record';
 
-/** What a vault file says about itself (its `app_meta`). */
-export interface VaultFileInfo {
-  /** `created_at`, set once when the vault was created: the vault's identity. */
-  createdAt: string | null;
-  /** `sync_generation`: 0 until the first push, then one higher on every push. */
-  generation: number;
-}
+export type { VaultFileInfo };
 
 /** The parts of the vault engine a pull needs. */
 export interface SyncVault {
   /** The master password of the vault open at `dbPath`, or null if it isn't open or has none. */
   passwordFor(dbPath: string): string | null;
-  /** The open vault's own info. */
-  localInfo(): Promise<VaultFileInfo>;
-  /** Open a vault file read-only with `password` and read its info (throws if it won't open). */
-  inspect(dbPath: string, saltPath: string, password: string): Promise<VaultFileInfo>;
+  /** The open vault's own info, and a digest of what is in it. */
+  localInfo(): Promise<LocalInfo>;
+  /**
+   * Open a vault file read-only with `password` (without one: with the open vault's key) and read
+   * the same of it. Throws if it won't open.
+   */
+  inspect(
+    dbPath: string,
+    saltPath: string,
+    password: string | null
+  ): Promise<VaultFileInfo & { digest: string }>;
   lock(): void;
   unlock(dbPath: string, password: string): Promise<void>;
   /** How many locks the user or the system asked for so far (#7436). */
@@ -43,6 +45,8 @@ export interface PullFiles {
   /** The downloaded files, next to the vault. */
   tmpDb: string;
   tmpSalt: string;
+  /** What the local vault held when the pull was decided on (#7510). */
+  localDigest?: string;
 }
 
 const UNCHANGED = 'Your local vault was not changed.';
@@ -52,16 +56,18 @@ export function pullRefusal(local: VaultFileInfo, remote: VaultFileInfo): string
   // A vault that has never synced (generation 0) may adopt the remote one: that is how a
   // second device starts (create a vault, set up sync, pull). It still had to open with
   // this vault's password.
-  if (local.generation > 0 && local.createdAt && remote.createdAt !== local.createdAt) {
+  // An upload that may not have arrived doesn't count as synced.
+  const known = confirmedGeneration(local);
+  if (known > 0 && local.createdAt && remote.createdAt !== local.createdAt) {
     return (
       `The synced file is a different vault (created ${remote.createdAt ?? 'at an unknown time'}; ` +
       `this one was created ${local.createdAt}).`
     );
   }
-  if (remote.generation < local.generation) {
+  if (remote.generation < known) {
     return (
       `The synced vault is an older copy (sync version ${remote.generation}, this device has ` +
-      `${local.generation}). Pulling it would undo later changes.`
+      `${known}). Pulling it would undo later changes.`
     );
   }
   return null;
@@ -104,8 +110,12 @@ export async function verifyAndSwap(vault: SyncVault, files: PullFiles): Promise
     );
   }
 
-  const refusal = pullRefusal(await vault.localInfo(), remote);
+  const local = await vault.localInfo();
+  const refusal = pullRefusal(local, remote);
   if (refusal) throw new Error(`${refusal} ${UNCHANGED}`);
+  if (files.localDigest && files.localDigest !== local.digest) {
+    throw new Error(`The vault was edited while the synced copy was checked. Sync again. ${UNCHANGED}`);
+  }
 
   if (lockRequested()) throw new Error(`The vault was locked before the pull finished. ${UNCHANGED}`);
 

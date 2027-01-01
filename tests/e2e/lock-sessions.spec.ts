@@ -209,7 +209,8 @@ test('a failed sync is on the lock screen, and explained once the vault is open'
   await expect(page.getByRole('alert')).toContainText('Unlock the vault to see why');
   await unlock();
   const notice = page.getByRole('alert').filter({ hasText: 'the synced copy may be out of date' });
-  await expect(notice).toContainText('S3 upload failed');
+  // The synced copy is looked at before anything replaces it (#7510), so that step fails first.
+  await expect(notice).toContainText('S3 metadata retrieval failed');
   await notice.getByRole('button', { name: 'Dismiss notification' }).click();
   await expect(notice).toHaveCount(0);
 });

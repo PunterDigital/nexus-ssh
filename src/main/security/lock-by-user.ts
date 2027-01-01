@@ -5,6 +5,7 @@
 import { vaultEngine } from '../vault/index';
 import * as crud from '../vault/crud';
 import { syncEngine, type LockPush } from '../sync/engine';
+import { parseSyncConfig } from '../sync/config';
 import { withTimeLimit } from '../sync/time-limit';
 import { securityManager } from './index';
 import { sessionGuard } from './session-guard';
@@ -19,11 +20,9 @@ async function prepareSync(): Promise<LockPush | null> {
   const vaultPath = vaultEngine.getVaultPath();
   if (!vaultPath || !vaultEngine.isUnlocked()) return null;
 
-  const state = await crud.getSyncState();
-  if (!state?.backend_config) return null;
-  const parsed = JSON.parse(state.backend_config);
-  const config = parsed?.backendConfig ?? parsed;
-  if (parsed?.syncOnLock === false || !config?.type) return null;
+  const sync = parseSyncConfig(await crud.getSyncState());
+  if (!sync?.syncOnLock) return null;
+  const config = sync.backendConfig;
 
   // Same defaults as the SFTP backend
   const knownHosts =

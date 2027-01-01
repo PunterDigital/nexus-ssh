@@ -163,8 +163,8 @@ test('a pull refuses garbage and an older copy, and swaps in a genuine one with 
   await openHosts(page);
   await expect(hostCard(page, 'Second Host')).toBeVisible();
 
-  // 3. A genuine copy at the same generation (as another device would leave it), after a
-  //    restart so the app has no record of the last sync: swapped in, with a backup.
+  // 3. The last synced copy, after a restart, with a change here that was never pushed: asked
+  //    first (#7510). Cancel keeps the change; then it is swapped in, with a backup.
   copyFileSync(path.join(asideDir, 'gen2.db'), remoteFile('.db'));
   await addHost(page, 'Unsynced Host'); // local change the pull will replace
   await app.close();
@@ -175,9 +175,23 @@ test('a pull refuses garbage and an older copy, and swaps in a genuine one with 
   await expect(hostCard(page, 'Unsynced Host')).toBeVisible({ timeout: 30_000 });
 
   await sync(page, 'Pull');
+  const question = page.getByRole('dialog', { name: 'Which version do you want to keep?' });
+  await expect(question).toContainText('changes that were never pushed', { timeout: 30_000 });
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  await openHosts(page);
+  await expect(hostCard(page, 'Unsynced Host')).toBeVisible();
+
+  await sync(page, 'Pull');
+  await question.getByRole('button', { name: 'Use the synced copy' }).click();
   await expect(
     page.getByRole('status').filter({ hasText: 'Sync pull completed' })
   ).toBeVisible({ timeout: 30_000 });
+  // The history is still there after the restart, and the folder is still this device's (#7444).
+  const events = page.getByRole('list', { name: 'Sync history' }).getByRole('listitem');
+  await expect(events.nth(0)).toContainText('Pulled vault from remote');
+  await expect(events.nth(1)).toContainText('Conflict');
+  expect(await events.count()).toBeGreaterThanOrEqual(6);
+  await expect(page.getByRole('textbox', { name: 'Directory path' })).toHaveValue(syncDir);
   await openHosts(page);
   await expect(hostCard(page, 'Second Host')).toBeVisible();
   await expect(page.getByRole('button', { name: /Unsynced Host/ })).toHaveCount(0);
@@ -195,6 +209,52 @@ test('a pull refuses garbage and an older copy, and swaps in a genuine one with 
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await expect(hostCard(page, 'Second Host')).toBeVisible({ timeout: 30_000 });
   expect(existsSync(vaultDir)).toBe(true);
+});
+
+test('two devices: a push asks before it replaces the other one, and an unlock brings changes in', async () => {
+  const vaultFile = (await (await app!.firstWindow()).evaluate(() =>
+    window.nexus.vault.current()
+  )) as string;
+  const open = async (host: string): Promise<Page> => {
+    app = await launch();
+    const p = await app.firstWindow();
+    await p.getByPlaceholder('Master password').fill(PASSWORD);
+    await p.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await expect(hostCard(p, host)).toBeVisible({ timeout: 30_000 });
+    return p;
+  };
+  /** Another device adds a host and pushes it; this device's vault file stays as it was. */
+  const otherDevicePushes = async (host: string) => {
+    await app!.close();
+    const aside = path.join(asideDir, 'this-device.db');
+    copyFileSync(vaultFile, aside);
+    const p = await open('Second Host');
+    await addHost(p, host);
+    await sync(p, 'Push');
+    await pushed(p);
+    await app!.close();
+    copyFileSync(aside, vaultFile);
+  };
+
+  await otherDevicePushes('Added Elsewhere');
+  let page = await open('Second Host');
+  await addHost(page, 'Only Here');
+  await sync(page, 'Push');
+  const question = page.getByRole('dialog', { name: 'Which version do you want to keep?' });
+  await expect(question).toContainText('Another device changed the synced copy', { timeout: 30_000 });
+  await question.getByRole('button', { name: 'Keep this vault' }).click();
+  await pushed(page);
+  await openHosts(page);
+  await expect(hostCard(page, 'Only Here')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Added Elsewhere/ })).toHaveCount(0);
+
+  // With sync at launch on, unlocking is enough to get what another device pushed (#7444).
+  await openVaultSync(page);
+  await page.getByRole('switch', { name: 'Sync on app launch' }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await otherDevicePushes('Added Later');
+  page = await open('Only Here');
+  await expect(hostCard(page, 'Added Later')).toBeVisible({ timeout: 30_000 });
 });
 
 test('a new FTP backend starts on FTPS; plain FTP shows a warning', async () => {

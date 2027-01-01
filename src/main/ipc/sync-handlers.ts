@@ -4,10 +4,12 @@
 
 import { ipcMain } from 'electron';
 import { IPC } from '../../shared/constants';
-import { syncEngine } from '../sync/engine';
+import { syncEngine, type SyncOptions } from '../sync/engine';
+import { parseSyncConfig, type SyncConfig } from '../sync/config';
+import { refreshSyncSchedule } from '../sync/schedule';
 import { vaultEngine } from '../vault/index';
 import * as crud from '../vault/crud';
-import type { BackendConfig, SyncBackendType } from '../../shared/types';
+import type { BackendConfig, SyncBackendType, SyncResult } from '../../shared/types';
 
 /** Wrap a handler result in a standardised envelope. */
 function ok<T>(data: T) {
@@ -18,29 +20,19 @@ function fail(error: string) {
   return { success: false as const, error };
 }
 
-/**
- * Make sure the sync engine has a backend configured. Reads the stored
- * sync_state from the vault DB and calls syncEngine.configure() with the
- * persisted backend config.
- */
-async function ensureBackendConfigured(): Promise<void> {
-  const state = await crud.getSyncState();
-  if (!state || !state.backend_config) {
-    throw new Error('No sync backend configured. Open Settings → Vault Sync.');
-  }
-  let backendConfig: BackendConfig | null = null;
-  try {
-    const parsed = JSON.parse(state.backend_config);
-    if (parsed && typeof parsed === 'object') {
-      backendConfig = parsed.backendConfig ?? parsed;
-    }
-  } catch {
-    throw new Error('Sync configuration is corrupted. Please reconfigure.');
-  }
-  if (!backendConfig || !backendConfig.type) {
-    throw new Error('Sync backend type is missing. Please reconfigure.');
-  }
-  await syncEngine.configure(backendConfig);
+/** A push or pull asked for by the user, with the settings stored in the vault. */
+async function syncNow(direction: 'push' | 'pull', answer: unknown): Promise<SyncResult> {
+  const vaultPath = vaultEngine.getVaultPath();
+  if (!vaultPath) throw new Error('Vault is not unlocked');
+  const config = parseSyncConfig(await crud.getSyncState());
+  if (!config) throw new Error('No sync backend configured. Open Settings → Vault Sync.');
+  const a = answer as SyncOptions['answer'] | undefined;
+  const valid = typeof a?.token === 'string' && (a.keep === 'local' || a.keep === 'remote');
+  return syncEngine[direction](vaultPath, {
+    config: config.backendConfig,
+    policy: config.conflictResolution,
+    answer: valid ? { token: a.token, keep: a.keep } : undefined,
+  });
 }
 
 export function registerSyncHandlers(): void {
@@ -75,6 +67,7 @@ export function registerSyncHandlers(): void {
           backend_config: fullConfigJson,
           sync_interval: payload.syncInterval ?? 300,
         });
+        await refreshSyncSchedule();
 
         return ok(null);
       } catch (err: unknown) {
@@ -108,68 +101,43 @@ export function registerSyncHandlers(): void {
       const state = await crud.getSyncState();
       if (!state) return ok(null);
 
-      // Unpack the JSON blob in backend_config and return the rich shape
-      let backendConfig: BackendConfig = { type: state.backend_type as BackendConfig['type'] };
-      let syncOnLock = true;
-      let syncOnLaunch = true;
-      let conflictResolution: 'ask' | 'keep_local' | 'keep_remote' = 'ask';
-
+      // Settings that can't be read show as the defaults
+      let config: SyncConfig | null = null;
       try {
-        const parsed = JSON.parse(state.backend_config);
-        if (parsed && typeof parsed === 'object') {
-          if (parsed.backendConfig) {
-            backendConfig = parsed.backendConfig;
-          } else if (parsed.type) {
-            // Legacy format: the whole blob was a BackendConfig
-            backendConfig = parsed as BackendConfig;
-          }
-          if (typeof parsed.syncOnLock === 'boolean') syncOnLock = parsed.syncOnLock;
-          if (typeof parsed.syncOnLaunch === 'boolean') syncOnLaunch = parsed.syncOnLaunch;
-          if (parsed.conflictResolution) conflictResolution = parsed.conflictResolution;
-        }
+        config = parseSyncConfig(state);
       } catch {
-        // Malformed JSON — fall back to defaults
+        // Saving writes new ones
       }
 
       return ok({
         backendType: state.backend_type,
-        backendConfig,
+        backendConfig: config?.backendConfig ?? { type: state.backend_type },
         syncInterval: state.sync_interval,
-        syncOnLock,
-        syncOnLaunch,
-        conflictResolution,
+        syncOnLock: config?.syncOnLock ?? true,
+        syncOnLaunch: config?.syncOnLaunch ?? true,
+        conflictResolution: config?.conflictResolution ?? 'ask',
         enabled: state.enabled,
+        history: await vaultEngine.readSyncHistory(),
       });
     } catch (err: unknown) {
       return fail(err instanceof Error ? err.message : String(err));
     }
   });
 
-  // ── SYNC_PUSH ───────────────────────────────────────────────
-  ipcMain.handle(IPC.SYNC_PUSH, async () => {
-    try {
-      const vaultPath = vaultEngine.getVaultPath();
-      if (!vaultPath) throw new Error('Vault is not unlocked');
-      await ensureBackendConfigured();
-      await syncEngine.push(vaultPath);
-      return ok(null);
-    } catch (err: unknown) {
-      return fail(err instanceof Error ? err.message : String(err));
-    }
-  });
-
-  // ── SYNC_PULL ───────────────────────────────────────────────
-  ipcMain.handle(IPC.SYNC_PULL, async () => {
-    try {
-      const vaultPath = vaultEngine.getVaultPath();
-      if (!vaultPath) throw new Error('Vault is not unlocked');
-      await ensureBackendConfigured();
-      await syncEngine.pull(vaultPath);
-      return ok(null);
-    } catch (err: unknown) {
-      return fail(err instanceof Error ? err.message : String(err));
-    }
-  });
+  // ── SYNC_PUSH / SYNC_PULL ───────────────────────────────────
+  // Both can come back with a question; the call is then repeated with the answer (#7510).
+  for (const [channel, direction] of [
+    [IPC.SYNC_PUSH, 'push'],
+    [IPC.SYNC_PULL, 'pull'],
+  ] as const) {
+    ipcMain.handle(channel, async (_event, answer?: unknown) => {
+      try {
+        return ok(await syncNow(direction, answer));
+      } catch (err: unknown) {
+        return fail(err instanceof Error ? err.message : String(err));
+      }
+    });
+  }
 
   // ── SYNC_GET_STATUS ─────────────────────────────────────────
   ipcMain.handle(IPC.SYNC_GET_STATUS, async () => {
@@ -183,19 +151,6 @@ export function registerSyncHandlers(): void {
   // ── SYNC_SET_ENABLED ────────────────────────────────────────
   ipcMain.handle(IPC.SYNC_SET_ENABLED, async (_event, enabled: boolean) => {
     try {
-      if (enabled) {
-        const vaultPath = vaultEngine.getVaultPath();
-        if (!vaultPath) throw new Error('Vault is not unlocked');
-
-        // Read the stored sync interval (default to 300s if not configured)
-        const state = await crud.getSyncState();
-        const interval = state?.sync_interval ?? 300;
-
-        syncEngine.startAutoSync(vaultPath, interval);
-      } else {
-        syncEngine.stopAutoSync();
-      }
-
       // Persist the enabled state
       const existing = await crud.getSyncState();
       if (existing) {
@@ -205,6 +160,7 @@ export function registerSyncHandlers(): void {
           enabled,
         });
       }
+      await refreshSyncSchedule();
 
       return ok(null);
     } catch (err: unknown) {

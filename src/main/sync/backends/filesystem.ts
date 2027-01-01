@@ -5,7 +5,25 @@
 
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { constants } from 'fs';
+import { randomBytes } from 'crypto';
 import type { SyncBackend, BackendConfig, FileMetadata } from '../types';
+
+/** A new random name for each temporary file (#7511). */
+const ownName = () => `.nexus-sync-${randomBytes(12).toString('hex')}.tmp`;
+
+/** rename() over the target; a sync client or virus scanner on Windows can hold it for a moment. */
+async function replaceFile(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fs.rename(from, to);
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException).code ?? '';
+      if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(code)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
+}
 
 export class FilesystemSyncBackend implements SyncBackend {
   readonly type = 'filesystem' as const;
@@ -50,8 +68,8 @@ export class FilesystemSyncBackend implements SyncBackend {
     }
     try {
       // Write and remove a tiny probe file to verify read/write access
-      const probe = path.join(this.basePath, '.nexus_sync_probe');
-      await fs.writeFile(probe, 'probe', 'utf-8');
+      const probe = path.join(this.basePath, ownName());
+      await fs.writeFile(probe, 'probe', { encoding: 'utf-8', flag: 'wx' });
       await fs.unlink(probe);
       return true;
     } catch {
@@ -69,7 +87,16 @@ export class FilesystemSyncBackend implements SyncBackend {
     try {
       // Ensure parent directory exists
       await fs.mkdir(path.dirname(destPath), { recursive: true });
-      await fs.copyFile(localPath, destPath);
+      // Into a new file of our own first, then over the target in one step, so nobody reads half a
+      // file (#7511).
+      const tmpPath = path.join(path.dirname(destPath), ownName());
+      try {
+        await fs.copyFile(localPath, tmpPath, constants.COPYFILE_EXCL);
+        await replaceFile(tmpPath, destPath);
+      } catch (err: unknown) {
+        await fs.unlink(tmpPath).catch(() => {});
+        throw err;
+      }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`Filesystem upload failed: ${message}`);

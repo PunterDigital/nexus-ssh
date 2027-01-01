@@ -52,7 +52,22 @@ test('a changed clipboard timeout applies at once and again after an unlock', as
         });
       }),
   );
-  await page.getByRole('spinbutton', { name: 'Clipboard clear timeout' }).fill('1');
+  const field = page.getByRole('spinbutton', { name: 'Clipboard clear timeout' });
+  const saved = () => page.evaluate(() => window.nexus.settings.get('clipboardClearTimeout'));
+  // An emptied field isn't saved (#7459): leaving it brings the value back.
+  await field.fill('');
+  await field.press('Tab');
+  await expect(field).toHaveValue('30');
+  expect(await saved()).not.toBe(0);
+  // Turning it off is its own choice, and can be undone.
+  const never = page.getByRole('checkbox', { name: 'Never clear the clipboard' });
+  await never.check();
+  await expect.poll(saved).toBe(0);
+  await expect(field).toBeDisabled();
+  await never.uncheck();
+  await expect.poll(saved).toBe(30);
+  await field.fill('1');
+  await field.press('Enter');
   await applied;
 
   await page.evaluate((s) => window.nexus.clipboard.copySecure(s), SECRET);

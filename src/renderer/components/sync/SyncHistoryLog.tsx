@@ -2,21 +2,14 @@ import React from 'react';
 import { ArrowDown, ArrowUp, CircleCheck, CircleX, History, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { Icon } from '../common/Icon';
 import { EmptyState, cx } from '../ui';
+import type { SyncHistoryEvent } from '../../../shared/types';
 
 // ============================================================
 // SyncHistoryLog — the latest sync events, newest first (design system: #2367)
 // ============================================================
 
-export interface SyncEvent {
-  id: string;
-  timestamp: string;
-  direction: 'push' | 'pull';
-  outcome: 'success' | 'conflict' | 'error';
-  details: string;
-}
-
 interface SyncHistoryLogProps {
-  events: SyncEvent[];
+  events: SyncHistoryEvent[];
 }
 
 function formatTimestamp(ts: string): string {
@@ -34,12 +27,12 @@ function formatTimestamp(ts: string): string {
   }
 }
 
-const DIRECTION: Record<SyncEvent['direction'], { icon: LucideIcon; label: string }> = {
+const DIRECTION: Record<SyncHistoryEvent['direction'], { icon: LucideIcon; label: string }> = {
   push: { icon: ArrowUp, label: 'Push' },
   pull: { icon: ArrowDown, label: 'Pull' },
 };
 
-const OUTCOME: Record<SyncEvent['outcome'], { icon: LucideIcon; label: string; className: string }> = {
+const OUTCOME: Record<SyncHistoryEvent['outcome'], { icon: LucideIcon; label: string; className: string }> = {
   success: { icon: CircleCheck, label: 'Success', className: 'bg-success-soft text-success' },
   conflict: { icon: TriangleAlert, label: 'Conflict', className: 'bg-warning-soft text-warning' },
   error: { icon: CircleX, label: 'Error', className: 'bg-danger-soft text-danger' },

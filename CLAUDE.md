@@ -98,7 +98,7 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   `sync-pull-check.test.ts`; real SQLCipher in `tests/e2e/sync-pull.spec.ts`): the download must
   open read-only with the open vault's password (`vaultEngine.inspectFile`), be the same vault
   (`app_meta.created_at`, unless this one never synced: the second-device flow) and not be older
-  (`app_meta.sync_generation`, which every push bumps before uploading). Then the local files are
+  (`app_meta.sync_generation`, which every upload bumps). Then the local files are
   copied to `.bak`, the download is renamed over them, and the `.bak` goes back if it won't open.
   A pull needs the vault unlocked with a password (hardware-key-only vaults can't pull, as before).
   The `.salt` is optional everywhere in sync (#5885): a hardware-key passwordless vault
@@ -109,6 +109,24 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   `tests/e2e/sync-saltless-vault.spec.ts` pushes a passwordless vault over FTP and SFTP (the page
   answers the host-key prompt with `respondHostKey`, since the lock screen has no prompt host).
   Vault rename/delete (`vault/manage.ts`) move/trash the `.db.bak` / `.db.salt.bak` too.
+- The folder backend (#7511) writes each upload to a new `.nexus-sync-<random>.tmp` and renames it over
+  the target.
+- Who changed what (#7510, `sync/sync-record.ts`, pure, unit-tested): every upload gets a mark (random
+  id, generation, content digest, file hash), kept in `app_meta.sync_record`: `base` is the last sync
+  both sides have, `sent` the uploads since that nobody confirmed. The uploaded file carries its own
+  mark, so a device knows its own uploads after a restart and sees when another one built on them.
+  `compare()` gives the state of the synced copy and whether this vault changed; `decide()` turns that
+  and the conflict setting into push / pull / ask / keep / nothing. Manual `push`/`pull` can come back
+  with `{ outcome: 'question' }`; the window shows `SyncQuestionDialog` and repeats the call with the
+  answer, which only counts for the same two versions (`token`). "This vault changed" is a digest of the
+  user's tables and the salt (`vault/content-digest.ts`), not the file: a new table with user data must
+  be added there, and a column the app writes by itself goes in `IGNORED_COLUMNS`.
+  After a lock there is no key to look inside the synced copy: the copy only goes over one whose hash
+  this vault knows, otherwise `LOCK_PUSH_CONFLICT`.
+- Syncs by themselves (#7444, `sync/schedule.ts`): the timer follows the saved settings and the open
+  vault; after an unlock one `launch` sync only brings changes in. The last 20 events are in
+  `app_meta.sync_history` (those of a sync that ended after the lock follow at the next unlock). A pull
+  keeps this device's own `sync_state` and history.
 - FTP sync: `BackendConfig.ftpTls` = explicit FTPS, certificate checked by Node's TLS (a
   self-signed one is refused). A newly chosen FTP backend starts with it on; `false` is plain FTP,
   confirmed by the user. Configs saved before #5611 have no value: `shared/sync-safety.ts` (#7492)
@@ -168,6 +186,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   - **System lock** (idle, sleep, screen lock; also window closed, page reloaded, renderer gone:
     `securityManager.lockWithPage`): `lockVault()` always runs every step, whatever state the vault is in:
     lock, close all sessions, tell every window.
+  - A connection that is still opening when the vault locks is closed when it finishes (#8331, `ssh-handlers.ts`).
+  - The two timeouts and their ranges are in `src/shared/security-timeouts.ts` (#7459); 0 is "Never", and the
+    settings handler refuses anything else outside the range.
   - **Lock button** (`security/lock-by-user.ts`): the sessions keep running but `security/session-guard.ts` refuses
     every `ssh:*` / `sftp:*` session call until a vault with the same key is open. Another vault closes them.
     Register new session calls with `handleSessionCall`, not `ipcMain.handle`. After every unlock the window compares
@@ -357,10 +378,9 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   256 MiB buffer). The vault remembers the salt its key came from (`keySalt`): `inspectFile` of a
   pulled copy with the same salt and the swap's reopen (`lockKeepingKey` → `unlock(…, held)`)
   reuse the key instead of deriving again.
-  Sync ticks (#5661): the engine keeps the remote `.db` listing from the last push/pull
-  (`lastRemote`; size + mtime, ETag when both have one, `sameRemoteFile`) and only downloads when
-  it differs; a changed remote downloaded by `detectConflict` is reused by the pull
-  (`prefetched`). `syncEngine.downloads` counts `.db` downloads for tests.
+  Sync ticks (#5661): the engine keeps the remote `.db` listing it last looked at (`lastRemote`; size +
+  mtime, ETag when both have one, `sameRemoteFile`), so a tick with nothing to do downloads nothing.
+  Before it replaces anything it downloads the file. `syncEngine.downloads` counts those for tests.
 
 ## Testing
 
