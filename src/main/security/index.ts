@@ -6,6 +6,7 @@
 
 import { BrowserWindow, clipboard, powerMonitor, type WebContents } from 'electron';
 import { vaultEngine } from '../vault';
+import { testHooks } from '../test-hooks';
 import { sessionGuard } from './session-guard';
 import {
   IPC,
@@ -21,11 +22,10 @@ export function shouldIdleLock(idleSeconds: number, timeoutMinutes: number): boo
 
 /**
  * Idle auto-lock is off only for an E2E test profile (#5612): `NEXUS_DISABLE_IDLE_LOCK=1` alone
- * used to switch it off in any build, so anything that could set the app's environment could
- * keep an unattended vault open.
+ * isn't enough. A released build has no such switch (#7478).
  */
-export function idleLockDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.NEXUS_DISABLE_IDLE_LOCK === '1' && !!env.NEXUS_USER_DATA_DIR;
+export function idleLockDisabled(): boolean {
+  return !!testHooks().noIdleLock;
 }
 
 class SecurityManager {

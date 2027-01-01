@@ -15,6 +15,7 @@ import {
   UPDATE_CHECK_SETTING,
   UPDATE_FIRST_CHECK_DELAY_MS,
 } from '../../shared/constants';
+import { testHooks } from '../test-hooks';
 import { onAppSettingChanged, readAppSettings } from '../ipc/app-settings-handlers';
 import {
   Updater,
@@ -27,7 +28,8 @@ import { verifyDownloadedUpdate } from './signature';
 
 let mainWindow: BrowserWindow | null = null;
 
-const testFeedUrl = process.env.NEXUS_UPDATE_TEST_URL || undefined;
+const hooks = testHooks();
+const testFeedUrl = hooks.updateUrl;
 
 // eslint-disable-next-line no-console -- updater progress belongs in the main-process log
 const log = (message: string) => console.log(message);
@@ -36,9 +38,9 @@ export const updater = new Updater({
   mode: resolveUpdateMode({
     platform: process.platform,
     isPackaged: app.isPackaged,
-    isolatedProfile: !!process.env.NEXUS_USER_DATA_DIR,
-    allowInTestProfile: process.env.NEXUS_UPDATE_IN_TEST_PROFILE === '1',
-    disabledByEnv: process.env.NEXUS_DISABLE_UPDATES === '1',
+    isolatedProfile: !!hooks.userDataDir,
+    allowInTestProfile: hooks.updateInTestProfile,
+    disabledByEnv: !!hooks.noUpdates,
     testFeedUrl,
   }),
   currentVersion: app.getVersion(),

@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 import path from 'path';
 
 export default defineConfig({
+  define: { __TEST_BUILD__: 'true' },
   resolve: {
     alias: {
       '@shared': path.resolve(__dirname, 'src/shared'),

@@ -12,6 +12,7 @@ import { resolveVaultDir } from './fs-handlers';
 import { masterPasswordProblem } from '../../shared/password-strength';
 import { lockByUser } from '../security/lock-by-user';
 import { sessionGuard } from '../security/session-guard';
+import { testHooks } from '../test-hooks';
 import { getStoreDir as hardwareKeyStoreDir } from '../hardware-key/index';
 import { recordFileNames as hardwareKeyRecordFileNames } from '../hardware-key/record-names';
 import { pinStore } from '../vault/pin-unlock';
@@ -51,7 +52,7 @@ async function getDefaultVaultDir(): Promise<string> {
  * check what was thrown away without filling the real Recycle Bin.
  */
 async function trash(file: string): Promise<void> {
-  const testTrash = process.env.NEXUS_USER_DATA_DIR ? process.env.NEXUS_TRASH_DIR : undefined;
+  const testTrash = testHooks().trashDir;
   if (!testTrash) {
     await shell.trashItem(file);
     return;

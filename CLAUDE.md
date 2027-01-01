@@ -11,7 +11,9 @@ Design doc: `ssh-client-spec.md` (read the relevant section before changing a fe
   `Buffer` / `setImmediate` are gone, so the bundled `dist/main/preload.js` must not use them.
   `hardware-key/index.ts` uses only the async `safeStorage` calls (#4377; the sync ones are
   deprecated in 45 and removed in 46). `decryptStringAsync` reads files the old `encryptString`
-  wrote, and a `shouldReEncrypt` result rewrites the file (temp file + rename). Electron prints
+  wrote, and a `shouldReEncrypt` result rewrites the file (temp file + rename). On Windows a record is
+  stored only once Electron's key is in `Local State` (`os-key.ts`, #8864): on the very first start that takes
+  ~10 s, and a key that was never saved leaves a record nobody can read. So hardware-key specs on a new profile wait too. Electron prints
   `(electron) '…' is deprecated` on the main process stderr: `hardware-key.spec.ts` fails on it.
   The WebAuthn ceremony needs a real key, so that spec hands main a fixed PRF output through
   `window.nexus.hardwareKey.*`. `window.nexus.vault.isUnlocked` has no handler: use `vault.current()`.
@@ -54,9 +56,12 @@ pnpm install --frozen-lockfile
 pnpm typecheck     # tsc --noEmit
 pnpm lint          # 0 errors and 0 warnings (--max-warnings 0 since #2357)
 pnpm test          # vitest unit tests in tests/unit
-pnpm test:e2e      # builds, then Playwright drives the real Electron app (tests/e2e)
+pnpm build         # the release build: no test switches. Never start it here, it opens the real profile
+pnpm build:test    # the build for tests (also: package it into dist-test/)
+pnpm test:e2e      # build:test, then Playwright drives the real Electron app (tests/e2e)
 pnpm dev           # Vite :5173 + esbuild watch + Electron (opens devtools)
-pnpm exec electron-builder --win --publish never   # local installer into dist-release/
+pnpm exec electron-builder --win --publish never   # local installer into dist-release/ (after pnpm build)
+pnpm exec electron-builder --win --dir --publish never -c.directories.output=dist-test   # after build:test
 ```
 
 ## Architecture notes
@@ -356,7 +361,7 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   command line; the PPK fallbacks call `puttygen` / `ssh-keygen` by absolute path
   (`findKeyTool`). Fuses are flipped in `scripts/after-pack.js` before the macOS ad-hoc sign
   (RunAsNode and NODE_OPTIONS off, asar integrity + only-load-from-asar on; the `--inspect`
-  switches stay on because Playwright attaches through them). With RunAsNode off,
+  switches are on in a test build only, because Playwright attaches through them). With RunAsNode off,
   `ELECTRON_RUN_AS_NODE=1 Nexus.exe` starts the **real app on the real profile**: never test a
   fuse that way, use a test profile. `tests/unit/sftp-transfer.test.ts` opens its own SFTP
   channel (`openTestSftp`): the unused `openSFTPDirect` (no host-key check) was removed.
@@ -402,7 +407,11 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
 
 ## Testing
 
-- **E2E env hooks** (in `src/main/index.ts`): `NEXUS_USE_BUILT_RENDERER=1` loads `dist/renderer`
+- **Test builds** (#7478): only `pnpm build:test` contains the `NEXUS_` switches below (`src/main/test-hooks.ts`, the one
+  file that reads them) and, once packaged, the debug option. `scripts/after-pack.js` sees in `dist/` which build it is.
+  `tests/e2e/global-setup.ts` refuses a release build before anything starts. `scripts/check-release-build.mjs`
+  checks a packaged release without starting it; CI, the Release workflow and `release-mac.sh` run it.
+- **E2E env hooks**: `NEXUS_USE_BUILT_RENDERER=1` loads `dist/renderer`
   instead of Vite; `NEXUS_USER_DATA_DIR=<dir>` isolates the profile; `NEXUS_DISABLE_IDLE_LOCK=1` turns
   off idle auto-lock polling (on an unattended machine OS idle time is already past 15 min, so the
   vault would lock ~30s in). Never run E2E against the real profile — it holds Shay's vaults.
@@ -437,6 +446,7 @@ pnpm exec electron-builder --win --publish never   # local installer into dist-r
   `security:vault-locked`; the renderer's `useVaultLocked` (App.tsx) resets the vault/terminal/SFTP
   stores and shows the lock screen. E2E triggers it with `app.evaluate(({ powerMonitor }) =>
   powerMonitor.emit('lock-screen'))` (`tests/e2e/auto-lock.spec.ts`).
+- Specs delete their folders with `removeDirs` (`tests/fixtures/temp-dirs.ts`, #8865), which retries.
 - The smoke test creates a vault, restarts, and unlocks it. Extend `tests/e2e` for new UI flows;
   prefer `getByRole` / `getByPlaceholder` selectors.
 - SSH/SFTP features need a server: use `tests/fixtures/ssh-server.ts` (`startTestServer`), a throwaway
