@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useSFTPStore } from '../../stores/sftp-store';
 import { useSFTPTransferProgress } from '../../hooks/use-ipc';
 import { cx } from '../ui';
+import { trackDrag } from '../ui/track-drag';
 import { FilePane } from './FilePane';
 import { TransferPanel } from './TransferPanel';
 import { DownloadConflictDialog } from './DownloadConflictDialog';
@@ -74,21 +75,14 @@ export const SFTPBrowser: React.FC<SFTPBrowserProps> = ({ sessionId }) => {
   const onDividerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !containerRef.current) return;
     e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
     const rect = containerRef.current.getBoundingClientRect();
     setDragging(true);
-    const onMove = (ev: PointerEvent) =>
-      setSplit(clampSplit(((ev.clientX - rect.left) / rect.width) * 100));
-    const onUp = () => {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      handle.removeEventListener('pointercancel', onUp);
-      setDragging(false);
-    };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-    handle.addEventListener('pointercancel', onUp);
+    trackDrag(
+      e.currentTarget,
+      e.pointerId,
+      (ev) => setSplit(clampSplit(((ev.clientX - rect.left) / rect.width) * 100)),
+      () => setDragging(false)
+    );
   };
 
   const onDividerKeyDown = (e: React.KeyboardEvent) => {

@@ -111,6 +111,9 @@ jobs:
         if: needs.changes.outputs.version_only != 'true' && (runner.os == 'macOS')
       - name: End-to-end smoke test
         if: needs.changes.outputs.version_only != 'true'
+        # Each app run has its own report folder: the second one would empty the first (#9221).
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/built
         run: pnpm exec playwright test
       - name: Package the test build
         if: needs.changes.outputs.version_only != 'true'
@@ -118,6 +121,8 @@ jobs:
       - name: End-to-end smoke test (packaged app)
         if: needs.changes.outputs.version_only != 'true'
         shell: bash
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/packaged
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             export NEXUS_E2E_EXECUTABLE="$PWD/dist-test/win-unpacked/Nexus.exe"

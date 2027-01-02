@@ -68,6 +68,18 @@ async function setWindowSize(
 }
 
 /**
+ * Put the window next to the real mouse pointer instead of under it. With the pointer over the
+ * window, Windows sends a move without a button whenever another test's window opens or closes
+ * on top, and that ends a simulated drag halfway (#9211).
+ */
+async function moveWindowOffPointer(a: ElectronApplication): Promise<void> {
+  await a.evaluate(({ BrowserWindow, screen }) => {
+    const pointer = screen.getCursorScreenPoint();
+    BrowserWindow.getAllWindows()[0].setPosition(pointer.x + 40, 0);
+  });
+}
+
+/**
  * Everything in the shell is inside the viewport, the page doesn't scroll, and the main area
  * doesn't clip content sideways.
  */
@@ -182,6 +194,7 @@ test('the shell fits from the minimum window size to 4K; sidebar resizes, collap
   await page.keyboard.press('Home');
   await expect.poll(() => sidebarWidth(page)).toBe(176);
   await setWindowSize(app, 1400, 900);
+  await moveWindowOffPointer(app);
 
   // Drag the sidebar edge 100 px wider, then nudge it with the keyboard.
   const before = await sidebarWidth(page);
@@ -198,7 +211,29 @@ test('the shell fits from the minimum window size to 4K; sidebar resizes, collap
   await page.keyboard.press('ArrowLeft');
   await expect.poll(() => sidebarWidth(page)).toBe(before + 100 - 16);
   await expect(handle).toHaveAttribute('aria-valuenow', String(before + 84));
-  const savedWidth = before + 84;
+
+  // A move without a button ends the drag where it was. Moving over the edge afterwards, with
+  // no button pressed, must not resize the sidebar any more (#9211).
+  const edge = (await handle.boundingBox())!;
+  const edgeX = edge.x + edge.width / 2;
+  const edgeY = edge.y + edge.height / 2;
+  await page.mouse.move(edgeX, edgeY);
+  await page.mouse.down();
+  await page.mouse.move(edgeX - 20, edgeY, { steps: 2 });
+  await expect.poll(() => sidebarWidth(page)).toBe(before + 64);
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({
+      type: 'mouseMove',
+      x: 500,
+      y: 300,
+    })
+  );
+  await page.mouse.up();
+  await page.mouse.move(edgeX - 22, edgeY);
+  await page.mouse.move(edgeX - 18, edgeY, { steps: 3 });
+  await expect(page.locator('aside[aria-label="Sidebar"]')).toHaveClass(/sidebar-transition/);
+  expect(await sidebarWidth(page)).toBe(before + 64);
+  const savedWidth = before + 64;
 
   // Collapse to the icon rail: navigation still works from the icons.
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
