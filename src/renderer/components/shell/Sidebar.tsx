@@ -15,6 +15,7 @@ import { useUIStore, useVaultStore } from '../../stores';
 import type { ViewType } from '../../stores';
 import type { Snippet } from '../../../shared/types';
 import { IconButton, Menu, cx, type MenuEntry } from '../ui';
+import { trackDrag } from '../ui/track-drag';
 import { Icon } from '../common/Icon';
 import { SyncStatusBadge } from '../vault/SyncStatusBadge';
 import { SnippetExecuteDialog } from '../snippets/SnippetExecuteDialog';
@@ -92,26 +93,22 @@ export const Sidebar: React.FC = () => {
   const onResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
     const startX = e.clientX;
     const startWidth = drawnWidth;
     let latest = startWidth;
     setDragging(true);
-    const onMove = (ev: PointerEvent) => {
-      latest = startWidth + ev.clientX - startX;
-      setSidebarWidth(latest);
-    };
-    const onUp = () => {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      handle.removeEventListener('pointercancel', onUp);
-      setDragging(false);
-      setSidebarWidth(latest, true);
-    };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-    handle.addEventListener('pointercancel', onUp);
+    trackDrag(
+      e.currentTarget,
+      e.pointerId,
+      (ev) => {
+        latest = startWidth + ev.clientX - startX;
+        setSidebarWidth(latest);
+      },
+      () => {
+        setDragging(false);
+        setSidebarWidth(latest, true);
+      }
+    );
   };
 
   const onResizeKeyDown = (e: React.KeyboardEvent) => {
