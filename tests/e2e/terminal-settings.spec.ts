@@ -132,8 +132,9 @@ test('terminal settings apply to new and open sessions', async () => {
   await page.getByRole('tablist', { name: 'Open sessions' }).getByRole('tab', { name: /E2E Terminal Host/ }).click();
   await expect.poll(async () => (await terminalLook()).fontSize).toBe('12px');
   await expect(page.locator('.xterm-rows')).toContainText('before-settings');
+  // An outline until the terminal has the focus again (#9210)
+  await expect.poll(async () => (await terminalLook()).cursor).toEqual(['xterm-cursor-bar']);
   look = await terminalLook();
-  expect(look.cursor).toEqual(['xterm-cursor-bar']);
   expect(look.blink).toBe(true);
   // A smaller font fits more rows in the same space, and the session is still connected.
   await expect.poll(rowCount).toBeGreaterThan(rowsBefore);
